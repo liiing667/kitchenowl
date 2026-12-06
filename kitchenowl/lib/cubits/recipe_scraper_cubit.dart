@@ -10,6 +10,9 @@ import 'package:kitchenowl/services/api/api_service.dart';
 class RecipeScraperCubit extends Cubit<RecipeScraperState> {
   final String url;
   final Household household;
+  int? draftId;
+  String? requestId;
+  String? rootRequestId;
 
   RecipeScraperCubit(this.household, this.url)
       : super(const RecipeScraperLoadingState()) {
@@ -17,22 +20,56 @@ class RecipeScraperCubit extends Cubit<RecipeScraperState> {
   }
 
   Future<void> scrapeRecipe() async {
+    emit(const RecipeScraperLoadingState());
     await for (final event
-        in ApiService.getInstance().scrapeRecipeStream(household, url)) {
+        in ApiService.getInstance().scrapeRecipeStream(
+      household,
+      url,
+      draftId: draftId,
+      parentRequestId: requestId,
+    )) {
       if (isClosed) return;
       switch (event) {
         case RecipeScrapeStatusEvent(:final status):
           emit(RecipeScraperLoadingState(status: status));
         case RecipeScrapeDoneEvent(:final scrape):
+          draftId = scrape.draftId ?? draftId;
+          requestId = scrape.requestId ?? requestId;
+          rootRequestId = scrape.rootRequestId ?? rootRequestId;
           emit(RecipeScraperLoadedState.fromScrape(scrape));
         case RecipeScrapeErrorEvent(statusCode: 400):
+          draftId = event.draftId ?? draftId;
+          requestId = event.requestId ?? requestId;
           emit(RecipeScraperUnsupportedState());
         case RecipeScrapeErrorEvent(statusCode: 403):
+          draftId = event.draftId ?? draftId;
+          requestId = event.requestId ?? requestId;
           emit(RecipeScraperForbiddenState());
         case RecipeScrapeErrorEvent():
+          draftId = event.draftId ?? draftId;
+          requestId = event.requestId ?? requestId;
           emit(RecipeScraperErrorState());
       }
     }
+  }
+
+  Future<void> persistDraftEdits() async {
+    final state = this.state;
+    if (draftId == null || state is! RecipeScraperLoadedState) return;
+    final recipe = getRecipe();
+    if (recipe == null) return;
+    final items = state.items.map(
+      (key, value) => MapEntry(key, value?.toJsonWithId()),
+    );
+    await ApiService.getInstance().updateScrapeDraft(
+      household,
+      draftId!,
+      {
+        'recipe': recipe.toJsonWithId(),
+        'items': items,
+        'edited_item_keys': state.items.keys.toList(),
+      },
+    );
   }
 
   void updateItem(String key, RecipeItem? item) {

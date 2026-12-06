@@ -114,13 +114,56 @@ extension RecipeApi on ApiService {
     return (RecipeScrape.fromJson(body), 200);
   }
 
+  Future<List<Map<String, dynamic>>?> getScrapeDrafts(Household household) async {
+    final res = await get(
+      '${householdPath(household)}$baseRoute/scrape-drafts',
+      timeout: _TIMEOUT_GET_RECIPES,
+    );
+    if (res.statusCode != 200) return null;
+    return List<Map<String, dynamic>>.from(jsonDecode(res.body));
+  }
+
+  Future<Map<String, dynamic>?> updateScrapeDraft(
+    Household household,
+    int draftId,
+    Map<String, dynamic> body,
+  ) async {
+    final res = await patch(
+      '${householdPath(household)}$baseRoute/scrape-drafts/$draftId',
+      jsonEncode(body),
+      timeout: _TIMEOUT_GET_RECIPES,
+    );
+    if (res.statusCode != 200) return null;
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  Future<Recipe?> convertScrapeDraft(Household household, int draftId) async {
+    final res = await post(
+      '${householdPath(household)}$baseRoute/scrape-drafts/$draftId/convert',
+      jsonEncode(<String, dynamic>{}),
+      timeout: _TIMEOUT_SCRAPE,
+    );
+    if (res.statusCode != 200) return null;
+    return Recipe.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
   Stream<RecipeScrapeEvent> scrapeRecipeStream(
     Household household,
-    String url,
-  ) async* {
+    String url, {
+    int? draftId,
+    String? requestId,
+    String? parentRequestId,
+  }) async* {
+    final body = <String, dynamic>{
+      'url': url,
+      'stream': true,
+      if (draftId != null) 'draft_id': draftId,
+      if (requestId != null) 'request_id': requestId,
+      if (parentRequestId != null) 'parent_request_id': parentRequestId,
+    };
     final res = await postStream(
       '${householdPath(household)}$baseRoute/scrape',
-      jsonEncode({'url': url, 'stream': true}),
+      jsonEncode(body),
       extraHeaders: {'Accept': 'application/x-ndjson'},
       timeout: _TIMEOUT_SCRAPE,
     );
@@ -152,6 +195,8 @@ extension RecipeApi on ApiService {
           yield RecipeScrapeErrorEvent(
             msg == 'Unsupported website' ? 400 : 500,
             msg,
+            body['draft_id'] as int?,
+            (body['scrape_request_id'] ?? body['request_id']) as String?,
           );
           return;
         } else if (statusStr != null) {

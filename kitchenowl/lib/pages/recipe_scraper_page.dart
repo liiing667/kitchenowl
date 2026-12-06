@@ -86,6 +86,11 @@ class _RecipeScraperPageState extends State<RecipeScraperPage> {
                         style: Theme.of(context).textTheme.headlineMedium,
                       ),
                       const SizedBox(height: 8),
+                      ElevatedButton(
+                        onPressed: () => cubit.scrapeRecipe(),
+                        child: Text(AppLocalizations.of(context)!.retry),
+                      ),
+                      const SizedBox(height: 8),
                       if (!App.isDefaultServer)
                         ElevatedButton(
                           onPressed: () => openUrl(
@@ -129,6 +134,11 @@ class _RecipeScraperPageState extends State<RecipeScraperPage> {
                       Text(
                         AppLocalizations.of(context)!.unsupportedScrapeMessage,
                         style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () => cubit.scrapeRecipe(),
+                        child: Text(AppLocalizations.of(context)!.retry),
                       ),
                     ],
                   ),
@@ -270,12 +280,14 @@ class _RecipeScraperPageState extends State<RecipeScraperPage> {
                             onPressed: state.isValid()
                                 ? () async {
                                     if (!cubit.hasValidRecipe()) return;
+                                    await cubit.persistDraftEdits();
                                     final res = await Navigator.of(context)
                                         .push<UpdateEnum>(MaterialPageRoute(
                                       builder: (context) => AddUpdateRecipePage(
                                         household: widget.household,
                                         recipe: cubit.getRecipe()!,
                                         canSaveWithoutChanges: true,
+                                        scrapeDraftId: cubit.draftId,
                                       ),
                                     ));
                                     if (res == UpdateEnum.updated) {

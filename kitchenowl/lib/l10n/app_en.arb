@@ -689,6 +689,10 @@
   "emailUpdate": "Update email",
   "emailUsed": "The email is already associated with an account",
   "error": "An error occurred",
+  "retry": "Retry",
+  "@retry": {
+    "description": "Retry a failed recipe scrape"
+  },
   "excludeFromStatistics": "Exclude from statistics",
   "expense": "Expense",
   "expenseAdd": "Add expense",

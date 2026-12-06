@@ -25,6 +25,7 @@ class Recipe extends Model {
   final RecipeVisibility visibility;
   final int? householdId;
   final bool curated;
+  final int? scrapeDraftId;
 
   /// The household this recipe belongs to, the contained field is not complete and should only be used for external recipes
   final Household? household;
@@ -48,6 +49,7 @@ class Recipe extends Model {
     this.householdId,
     this.household,
     this.curated = false,
+    this.scrapeDraftId,
   });
 
   factory Recipe.fromJson(Map<String, dynamic> map) {
@@ -96,6 +98,7 @@ class Recipe extends Model {
           ? Household.fromJson(map['household'])
           : null,
       curated: map['server_curated'] ?? false,
+      scrapeDraftId: map['scrape_draft_id'] as int?,
     );
   }
 
@@ -115,6 +118,7 @@ class Recipe extends Model {
     Set<DateTime>? plannedCookingDates,
     int? householdId,
     bool? curated,
+    int? scrapeDraftId,
   }) =>
       Recipe(
         id: id,
@@ -135,6 +139,7 @@ class Recipe extends Model {
         visibility: visibility ?? this.visibility,
         householdId: householdId ?? this.householdId,
         household: this.household,
+        scrapeDraftId: scrapeDraftId ?? this.scrapeDraftId,
       );
 
   Recipe withYields(int? yields) {
@@ -170,6 +175,7 @@ class Recipe extends Model {
         householdId,
         household,
         curated,
+        scrapeDraftId,
       ];
 
   @override
@@ -183,6 +189,7 @@ class Recipe extends Model {
         "source": source,
         "visibility": visibility.index,
         if (image != null) "photo": image,
+        if (scrapeDraftId != null) "scrape_draft_id": scrapeDraftId,
         "items": items.map((e) => e.toJson()).toList(),
         "tags": tags.map((e) => e.toString()).toList(),
         "server_curated": curated,

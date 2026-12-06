@@ -51,20 +51,35 @@ class RecipeScrapeDoneEvent extends RecipeScrapeEvent {
 class RecipeScrapeErrorEvent extends RecipeScrapeEvent {
   final int statusCode;
   final String? message;
+  final int? draftId;
+  final String? requestId;
 
-  const RecipeScrapeErrorEvent(this.statusCode, [this.message]);
+  const RecipeScrapeErrorEvent(
+    this.statusCode, [
+    this.message,
+    this.draftId,
+    this.requestId,
+  ]);
 
   @override
-  List<Object?> get props => [statusCode, message];
+  List<Object?> get props => [statusCode, message, draftId, requestId];
 }
 
 class RecipeScrape extends Equatable {
   final Recipe recipe;
   final Map<String, RecipeItem?> items;
+  final int? draftId;
+  final String? requestId;
+  final String? rootRequestId;
+  final Map<String, dynamic>? mergeReport;
 
   const RecipeScrape({
     required this.recipe,
     required this.items,
+    this.draftId,
+    this.requestId,
+    this.rootRequestId,
+    this.mergeReport,
   });
 
   factory RecipeScrape.fromJson(Map<String, dynamic> map) => RecipeScrape(
@@ -73,8 +88,15 @@ class RecipeScrape extends Equatable {
           (key, value) =>
               MapEntry(key, value != null ? RecipeItem.fromJson(value) : null),
         ),
+        draftId: map['draft_id'] as int?,
+        requestId: (map['scrape_request_id'] ?? map['request_id']) as String?,
+        rootRequestId: map['root_request_id'] as String?,
+        mergeReport: map['merge'] is Map<String, dynamic>
+            ? map['merge'] as Map<String, dynamic>
+            : null,
       );
 
   @override
-  List<Object?> get props => [recipe, items];
+  List<Object?> get props =>
+      [recipe, items, draftId, requestId, rootRequestId, mergeReport];
 }

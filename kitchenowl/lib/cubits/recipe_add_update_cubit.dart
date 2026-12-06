@@ -13,11 +13,13 @@ import 'package:replay_bloc/replay_bloc.dart';
 class AddUpdateRecipeCubit extends ReplayCubit<AddUpdateRecipeState> {
   final Household household;
   final Recipe recipe;
+  final int? scrapeDraftId;
 
   AddUpdateRecipeCubit(
     this.household, [
     this.recipe = const Recipe(),
     bool? hasChanges,
+    this.scrapeDraftId,
   ]) : super(AddUpdateRecipeState(
           description: recipe.description,
           name: recipe.name,
@@ -67,6 +69,7 @@ class AddUpdateRecipeCubit extends ReplayCubit<AddUpdateRecipeState> {
             tags: _state.selectedTags,
             visibility: _state.visibility,
             curated: _state.curated,
+          scrapeDraftId: scrapeDraftId ?? recipe.scrapeDraftId,
           ),
         );
       } else {

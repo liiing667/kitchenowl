@@ -1,8 +1,5 @@
 import re
-from sqlalchemy import desc, func
-from app.config import FRONT_URL
-from app.errors import NotFoundRequest
-from app.models import Household, RecipeItems, RecipeTags
+
 from flask import (
     Blueprint,
     Response,
@@ -12,22 +9,38 @@ from flask import (
     stream_with_context,
 )
 from flask_jwt_extended import current_user, jwt_required
+from sqlalchemy import desc, func
+
 from app import db
-from app.helpers import validate_args, authorize_household
-from app.models import Recipe, Item, Tag
+from app.config import FRONT_URL
+from app.errors import NotFoundRequest
+from app.helpers import authorize_household, validate_args
+from app.models import (
+    Household,
+    Item,
+    Recipe,
+    RecipeItems,
+    RecipeScrapeDraft,
+    RecipeTags,
+    Tag,
+)
 from app.models.recipe import RecipeVisibility
+from app.service import recipe_scrape_draft as scrape_draft_service
 from app.service.file_has_access_or_download import file_has_access_or_download
-from app.service.recipe_scraping import scrape, scrapeStream
 from app.service.recipe_generation import LLM_RECIPE_GENERATION, generateRecipe
+from app.service.recipe_scraping import scrape, scrapeStream
+
 from .schemas import (
-    SearchByNameRequest,
     AddRecipe,
-    SearchByTagRequest,
-    UpdateRecipe,
+    ConvertScrapeDraft,
+    GenerateRecipe,
     GetAllFilterRequest,
     ScrapeRecipe,
-    GenerateRecipe,
+    SearchByNameRequest,
+    SearchByTagRequest,
     SuggestionsRecipe,
+    UpdateRecipe,
+    UpdateScrapeDraft,
 )
 
 recipe = Blueprint("recipe", __name__)
@@ -83,6 +96,18 @@ def getRecipeById(id):
 @authorize_household()
 @validate_args(AddRecipe)
 def addRecipe(args, household_id):
+    scrape_draft = None
+    if "scrape_draft_id" in args:
+        scrape_draft = RecipeScrapeDraft.find_by_id(args["scrape_draft_id"])
+        if not scrape_draft or scrape_draft.household_id != household_id:
+            raise NotFoundRequest()
+        if scrape_draft.recipe_id:
+            # A retry/save for the same identity must not create a second
+            # same-name recipe or split ingredient bindings.
+            existing_recipe = Recipe.find_by_id(scrape_draft.recipe_id)
+            if existing_recipe:
+                return jsonify(existing_recipe.obj_to_full_dict())
+
     recipe = Recipe()
     recipe.name = args["name"].strip()[:128]
     recipe.description = args["description"]
@@ -136,6 +161,8 @@ def addRecipe(args, household_id):
             con.tag = tag
             con.recipe = recipe
             con.save()
+    if scrape_draft is not None:
+        scrape_draft_service.bind_recipe(scrape_draft, recipe)
     return jsonify(recipe.obj_to_full_dict())
 
 
@@ -245,6 +272,77 @@ def getAllFiltered(args, household_id):
     )
 
 
+@recipeHousehold.route("/scrape-drafts", methods=["GET"])
+@jwt_required()
+@authorize_household()
+def get_scrape_drafts(household_id):
+    drafts = (
+        RecipeScrapeDraft.query.filter_by(household_id=household_id)
+        .order_by(RecipeScrapeDraft.id.desc())
+        .all()
+    )
+    return jsonify([draft.obj_to_draft_dict() for draft in drafts])
+
+
+@recipeHousehold.route("/scrape-drafts/<int:draft_id>", methods=["GET"])
+@jwt_required()
+@authorize_household()
+def get_scrape_draft(household_id, draft_id):
+    draft = RecipeScrapeDraft.find_by_id(draft_id)
+    if not draft or draft.household_id != household_id:
+        raise NotFoundRequest()
+    draft.checkAuthorized()
+    return jsonify(draft.obj_to_draft_dict())
+
+
+@recipeHousehold.route("/scrape-drafts/<int:draft_id>", methods=["PATCH"])
+@jwt_required()
+@authorize_household()
+@validate_args(UpdateScrapeDraft)
+def update_scrape_draft(args, household_id, draft_id):
+    draft = RecipeScrapeDraft.find_by_id(draft_id)
+    if not draft or draft.household_id != household_id:
+        raise NotFoundRequest()
+    draft.checkAuthorized()
+    scrape_draft_service.apply_client_update(
+        draft,
+        recipe=args.get("recipe"),
+        items=args.get("items"),
+        edited_fields=args.get("edited_fields"),
+        edited_item_keys=args.get("edited_item_keys"),
+        confirm_steps=args.get("confirm_steps", False),
+    )
+    return jsonify(draft.obj_to_draft_dict())
+
+
+@recipeHousehold.route("/scrape-drafts/<int:draft_id>/convert", methods=["POST"])
+@jwt_required()
+@authorize_household()
+@validate_args(ConvertScrapeDraft)
+def convert_scrape_draft(args, household_id, draft_id):
+    draft = RecipeScrapeDraft.find_by_id(draft_id)
+    if not draft or draft.household_id != household_id:
+        raise NotFoundRequest()
+    draft.checkAuthorized()
+    if (
+        args.get("recipe") is not None
+        or args.get("items") is not None
+        or args.get("edited_fields")
+        or args.get("edited_item_keys")
+        or args.get("confirm_steps")
+    ):
+        scrape_draft_service.apply_client_update(
+            draft,
+            recipe=args.get("recipe"),
+            items=args.get("items"),
+            edited_fields=args.get("edited_fields"),
+            edited_item_keys=args.get("edited_item_keys"),
+            confirm_steps=args.get("confirm_steps", False),
+        )
+    recipe = scrape_draft_service.convert_draft_to_recipe(draft)
+    return jsonify(recipe.obj_to_full_dict())
+
+
 @recipeHousehold.route("/scrape", methods=["GET", "POST"])
 @jwt_required()
 @authorize_household()
@@ -254,6 +352,19 @@ def scrapeRecipe(args, household_id):
     if not household:
         raise NotFoundRequest()
 
+    draft, scrape_request = scrape_draft_service.prepare_attempt(
+        household_id,
+        args["url"],
+        request_id=args.get("request_id"),
+        draft_id=args.get("draft_id"),
+        parent_request_id=args.get("parent_request_id"),
+    )
+    identity = {
+        "draft_id": draft.id,
+        "scrape_request_id": scrape_request.request_id,
+        "root_request_id": draft.root_request_id,
+    }
+
     accept = request.headers.get("Accept", "")
     if (
         args.get("stream")
@@ -262,24 +373,58 @@ def scrapeRecipe(args, household_id):
     ):
         is_ndjson = "application/x-ndjson" in accept
 
+        def encode_event(event: dict) -> str:
+            payload = current_app.json.dumps(event)
+            return f"{payload}\n" if is_ndjson else f"data: {payload}\n\n"
+
         def generate():
             gen = scrapeStream(args["url"], household)
             res = None
             try:
                 while True:
                     event = next(gen)
-                    payload = current_app.json.dumps(event)
-                    yield f"{payload}\n" if is_ndjson else f"data: {payload}\n\n"
+                    yield encode_event(event)
             except StopIteration as e:
                 res = e.value
+            except Exception as exc:
+                current_app.logger.exception("Streaming recipe scrape failed")
+                scrape_draft_service.record_failure(draft, scrape_request, exc)
+                yield encode_event(
+                    {
+                        "status": "error",
+                        "msg": "Recipe scraping failed",
+                        **identity,
+                    }
+                )
+                return
 
-            final_event = (
-                {"status": "done", "data": res}
-                if res
-                else {"status": "error", "msg": "Unsupported website"}
-            )
-            payload = current_app.json.dumps(final_event)
-            yield f"{payload}\n" if is_ndjson else f"data: {payload}\n\n"
+            if res:
+                try:
+                    data = scrape_draft_service.apply_scrape_result(
+                        draft, scrape_request, res
+                    )
+                except Exception as exc:
+                    current_app.logger.exception("Failed to merge scrape draft")
+                    scrape_draft_service.record_failure(draft, scrape_request, exc)
+                    yield encode_event(
+                        {
+                            "status": "error",
+                            "msg": "Recipe scraping failed",
+                            **identity,
+                        }
+                    )
+                    return
+                final_event = {"status": "done", "data": data}
+            else:
+                scrape_draft_service.record_failure(
+                    draft, scrape_request, "Unsupported website"
+                )
+                final_event = {
+                    "status": "error",
+                    "msg": "Unsupported website",
+                    **identity,
+                }
+            yield encode_event(final_event)
 
         return Response(
             stream_with_context(generate()),
@@ -291,10 +436,19 @@ def scrapeRecipe(args, household_id):
             },
         )
 
-    res = scrape(args["url"], household)
+    try:
+        res = scrape(args["url"], household)
+    except Exception as exc:
+        current_app.logger.exception("Recipe scrape failed")
+        scrape_draft_service.record_failure(draft, scrape_request, exc)
+        return jsonify({"msg": "Recipe scraping failed", **identity}), 500
+
     if res:
-        return jsonify(res)
-    return "Unsupported website", 400
+        data = scrape_draft_service.apply_scrape_result(draft, scrape_request, res)
+        return jsonify(data)
+
+    scrape_draft_service.record_failure(draft, scrape_request, "Unsupported website")
+    return jsonify({"msg": "Unsupported website", **identity}), 400
 
 
 @recipeHousehold.route("/generate", methods=["POST"])

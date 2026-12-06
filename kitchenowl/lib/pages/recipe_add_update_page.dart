@@ -24,6 +24,7 @@ class AddUpdateRecipePage extends StatefulWidget {
   final Recipe recipe;
   final bool canSaveWithoutChanges;
   final bool openRecipeAfterCreation;
+  final int? scrapeDraftId;
 
   const AddUpdateRecipePage({
     super.key,
@@ -31,6 +32,7 @@ class AddUpdateRecipePage extends StatefulWidget {
     this.recipe = const Recipe(),
     this.canSaveWithoutChanges = false,
     this.openRecipeAfterCreation = false,
+    this.scrapeDraftId,
   });
 
   @override
@@ -62,6 +64,7 @@ class _AddUpdateRecipePageState extends State<AddUpdateRecipePage> {
       widget.household,
       widget.recipe,
       widget.canSaveWithoutChanges,
+      widget.scrapeDraftId,
     );
   }
 
