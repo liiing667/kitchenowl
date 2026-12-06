@@ -4,9 +4,14 @@ from app.helpers import validate_args, authorize_household, RequiredRights
 from flask import jsonify, Blueprint
 from app.errors import NotFoundRequest
 from flask_jwt_extended import current_user, jwt_required
-from app.models import Household, HouseholdMember, Shoppinglist, User
+from app.models import Household, HouseholdMember, LedgerAudit, Shoppinglist, User
 from app.service.import_language import importLanguage
 from app.service.file_has_access_or_download import file_has_access_or_download
+from app.service.household_membership import (
+    remove_household_member,
+    upsert_household_member,
+)
+from app.util.family_expense_ledger import DEFAULT_FAMILY_TIMEZONE, normalize_timezone
 from .schemas import AddHousehold, UpdateHousehold, UpdateHouseholdMember
 from app import socketio, db
 
@@ -51,6 +56,8 @@ def addHousehold(args):
         household.language = args["language"]
     if "currency" in args:
         household.currency = args["currency"]
+    if "timezone" in args:
+        household.timezone = normalize_timezone(args["timezone"])
     if "planner_feature" in args:
         household.planner_feature = args["planner_feature"]
     if "expenses_feature" in args:
@@ -111,6 +118,16 @@ def updateHousehold(args, household_id):
         gevent.spawn(importLanguage, household.id, household.language)
     if "currency" in args:
         household.currency = args["currency"]
+    timezone_changed = False
+    previous_timezone = household.timezone or DEFAULT_FAMILY_TIMEZONE
+    previous_ledger_version = household.ledger_version or 1
+    if "timezone" in args:
+        next_timezone = normalize_timezone(args["timezone"])
+        timezone_changed = next_timezone != previous_timezone
+        household.timezone = next_timezone
+        if timezone_changed:
+            # Month buckets and cached report snapshots depend on the timezone.
+            household.ledger_version = previous_ledger_version + 1
     if "planner_feature" in args:
         household.planner_feature = args["planner_feature"]
     if "expenses_feature" in args:
@@ -123,6 +140,24 @@ def updateHousehold(args, household_id):
         household.description = args["description"].strip()[:255]
 
     household.save()
+    if timezone_changed:
+        LedgerAudit.record(
+            household_id=household_id,
+            audit_type="family_timezone_changed",
+            summary=(
+                f"Family timezone changed from {previous_timezone} to "
+                f"{household.timezone}; ledger version {previous_ledger_version} -> "
+                f"{household.ledger_version}"
+            ),
+            actor_user_id=current_user.id,
+            ledger_version_from=previous_ledger_version,
+            ledger_version_to=household.ledger_version,
+            payload={
+                "previous_timezone": previous_timezone,
+                "next_timezone": household.timezone,
+                "report_bucketing": "family_timezone",
+            },
+        )
     return jsonify(household.obj_to_dict())
 
 
@@ -143,20 +178,13 @@ def deleteHouseholdById(household_id: int):
 @authorize_household(required=RequiredRights.ADMIN)
 @validate_args(UpdateHouseholdMember)
 def putHouseholdMember(args, household_id: int, user_id: int):
-    hm = HouseholdMember.find_by_ids(household_id, user_id)
-    if not hm:
-        household = Household.find_by_id(household_id)
-        if not household:
-            raise NotFoundRequest()
-        hm = HouseholdMember()
-        hm.household_id = household_id
-        hm.user_id = user_id
-
-    if "admin" in args:
-        hm.admin = args["admin"]
-
-    hm.save()
-
+    admin = args["admin"] if "admin" in args else None
+    hm = upsert_household_member(
+        household_id,
+        user_id,
+        admin=admin,
+        actor_user_id=current_user.id,
+    )
     return jsonify(hm.obj_to_user_dict())
 
 
@@ -164,7 +192,14 @@ def putHouseholdMember(args, household_id: int, user_id: int):
 @jwt_required()
 @authorize_household(required=RequiredRights.ADMIN_OR_SELF)
 def deleteHouseholdMember(household_id: int, user_id: int):
-    hm = HouseholdMember.find_by_ids(household_id, user_id)
-    if hm:
-        hm.delete()
-    return jsonify({"msg": "DONE"})
+    hm, audit = remove_household_member(
+        household_id, user_id, actor_user_id=current_user.id
+    )
+    return jsonify(
+        {
+            "msg": "DONE",
+            "user_id": user_id,
+            "removed_at": hm.removed_at.isoformat() if hm.removed_at else None,
+            "audit_id": audit.id if audit else None,
+        }
+    )

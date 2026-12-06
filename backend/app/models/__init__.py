@@ -12,7 +12,7 @@ from .recipe_history import RecipeHistory
 from .expense_category import ExpenseCategory
 from .category import Category
 from .token import Token
-from .household import Household, HouseholdMember
+from .household import Household, HouseholdMember, LedgerAudit
 from .file import File
 from .challenge_mail_verify import ChallengeMailVerify
 from .challenge_password_reset import ChallengePasswordReset

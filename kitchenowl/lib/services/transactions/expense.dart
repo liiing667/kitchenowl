@@ -13,6 +13,8 @@ class TransactionExpenseGetAll extends Transaction<List<Expense>> {
   final List<ExpenseCategory?>? filter;
   final DateTime? startAfter;
   final DateTime? endBefore;
+  final int? startAfterId;
+  final String? monthKey;
   final String search;
 
   TransactionExpenseGetAll({
@@ -22,6 +24,8 @@ class TransactionExpenseGetAll extends Transaction<List<Expense>> {
     this.filter,
     this.startAfter,
     this.endBefore,
+    this.startAfterId,
+    this.monthKey,
     this.search = "",
   }) : super.internal(timestamp ?? DateTime.now(), "TransactionExpenseGetAll");
 
@@ -38,6 +42,8 @@ class TransactionExpenseGetAll extends Transaction<List<Expense>> {
       filter: filter,
       startAfter: startAfter,
       endBefore: endBefore,
+      startAfterId: startAfterId,
+      monthKey: monthKey,
       search: search,
     );
   }

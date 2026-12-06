@@ -1,4 +1,13 @@
-from marshmallow import fields, Schema, EXCLUDE
+from marshmallow import fields, Schema, EXCLUDE, ValidationError
+
+from app.util.family_expense_ledger import normalize_timezone
+
+
+def validate_family_timezone(value: str) -> None:
+    try:
+        normalize_timezone(value)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 class AddHousehold(Schema):
@@ -11,6 +20,7 @@ class AddHousehold(Schema):
     description = fields.String()
     language = fields.String()
     currency = fields.String()
+    timezone = fields.String(validate=validate_family_timezone)
     planner_feature = fields.Boolean()
     expenses_feature = fields.Boolean()
     view_ordering = fields.List(fields.String)
@@ -27,6 +37,7 @@ class UpdateHousehold(Schema):
     description = fields.String()
     language = fields.String()
     currency = fields.String()
+    timezone = fields.String(validate=validate_family_timezone)
     planner_feature = fields.Boolean()
     expenses_feature = fields.Boolean()
     view_ordering = fields.List(fields.String)

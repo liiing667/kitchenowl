@@ -6,26 +6,39 @@ class ExpenseOverview extends Model {
   final Timeframe timeframe;
   final Map<int, double> byCategory;
   final Map<DateTime, double> bySubTimeframe;
+  final String? monthKey;
+  final String? timezone;
+  final int? ledgerVersion;
 
   const ExpenseOverview({
     this.timeframe = Timeframe.monthly,
     this.byCategory = const {},
     this.bySubTimeframe = const {},
+    this.monthKey,
+    this.timezone,
+    this.ledgerVersion,
   });
 
   factory ExpenseOverview.fromJson(
     Timeframe timeframe,
     Map<String, dynamic> map,
   ) {
-    return ExpenseOverview(
-      timeframe: timeframe,
-      byCategory: Map.from(map["by_category"])
-          .map((key, value) => MapEntry(int.parse(key), value)),
-      bySubTimeframe: Map.from(map["by_subframe"]).map((key, value) => MapEntry(
+    final byCategory = Map.from(map["by_category"])
+        .map((key, value) => MapEntry(int.parse(key), value as double));
+    final bySubTimeframe = Map.from(map["by_subframe"]).map((key, value) =>
+        MapEntry(
           timeframe != Timeframe.yearly
               ? DateTime.parse(key)
               : DateFormat("yyyy-mm").parse(key),
-          value)),
+          value as double,
+        ));
+    return ExpenseOverview(
+      timeframe: timeframe,
+      byCategory: byCategory,
+      bySubTimeframe: bySubTimeframe,
+      monthKey: map["month_key"] as String?,
+      timezone: map["timezone"] as String?,
+      ledgerVersion: map["ledger_version"] as int?,
     );
   }
 
@@ -42,7 +55,8 @@ class ExpenseOverview extends Model {
   }
 
   @override
-  List<Object?> get props => [timeframe, byCategory, bySubTimeframe];
+  List<Object?> get props =>
+      [timeframe, byCategory, bySubTimeframe, monthKey, timezone, ledgerVersion];
 
   @override
   Map<String, dynamic> toJson() => {};

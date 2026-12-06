@@ -14,9 +14,10 @@ class ExpenseMonthListCubit extends Cubit<ExpenseListCubitState> {
   final ExpenselistSorting sorting;
   final DateTime startAfter;
   final DateTime endBefore;
+  final String? monthKey;
 
   ExpenseMonthListCubit(this.household, this.filter, this.sorting,
-      this.startAfter, this.endBefore)
+      this.startAfter, this.endBefore, {this.monthKey})
       : super(LoadingExpenseListCubitState(household)) {
     refresh();
   }
@@ -29,6 +30,8 @@ class ExpenseMonthListCubit extends Cubit<ExpenseListCubitState> {
       household: household,
       startAfter: state.expenses.last.date,
       endBefore: endBefore,
+      startAfterId: state.expenses.last.id,
+      monthKey: monthKey,
     ));
     emit(state.copyWith(
       expenses: List.from(state.expenses + await moreExpenses),
@@ -42,8 +45,9 @@ class ExpenseMonthListCubit extends Cubit<ExpenseListCubitState> {
       household: this.household,
       sorting: sorting,
       filter: filter,
-      startAfter: startAfter,
-      endBefore: endBefore,
+      startAfter: monthKey == null ? startAfter : null,
+      endBefore: monthKey == null ? endBefore : null,
+      monthKey: monthKey,
     ));
 
     final household = TransactionHandler.getInstance().runTransaction(

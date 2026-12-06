@@ -31,6 +31,11 @@ class Expense(Model, DbModelAuthorizeMixin):
         db.Integer, db.ForeignKey("household.id"), nullable=False, index=True
     )
     exclude_from_statistics = db.Column(db.Boolean, default=False, nullable=False)
+    # Canonical family-month bucket and ledger version assigned by the unified
+    # timezone/report migration. NULL for rows created before this feature.
+    family_month: Mapped[Optional[str]] = db.Column(db.String(7), index=True)
+    ledger_version: Mapped[Optional[int]] = db.Column(db.Integer)
+    migration_batch_id: Mapped[Optional[str]] = db.Column(db.String(64), index=True)
 
     household: Mapped["Household"] = cast(
         Mapped["Household"],
@@ -127,6 +132,9 @@ class ExpensePaidFor(Model):
         db.Integer, db.ForeignKey("user.id"), primary_key=True
     )
     factor: Mapped[int] = db.Column(db.Integer())
+    # Membership version active when this share was created/migrated. This keeps
+    # historical attribution stable after a member is removed and re-invited.
+    member_version: Mapped[Optional[int]] = db.Column(db.Integer)
 
     expense: Mapped["Expense"] = cast(
         Mapped["Expense"],

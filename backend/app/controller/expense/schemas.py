@@ -1,3 +1,5 @@
+import re
+
 from marshmallow import fields, Schema
 
 from app.util import MultiDictList
@@ -15,6 +17,11 @@ class GetExpenses(Schema):
     startAfterId = fields.Integer(validate=lambda a: a >= 0)
     startAfterDate = fields.Integer(validate=lambda a: a >= 0)
     endBeforeDate = fields.Integer(validate=lambda a: a >= 0)
+    month = fields.String(
+        validate=lambda value: bool(
+            re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", value or "")
+        )
+    )
     filter = MultiDictList(CustomInteger(allow_none=True))
     search = fields.String(allow_none=True)
 

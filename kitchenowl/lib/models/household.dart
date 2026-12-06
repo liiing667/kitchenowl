@@ -12,6 +12,8 @@ class Household extends Model {
   final String? imageHash;
   final String? language;
   final String? currency;
+  final String? timezone;
+  final int? ledgerVersion;
   final bool? featurePlanner;
   final bool? featureExpenses;
   final List<ViewsEnum>? viewOrdering;
@@ -28,6 +30,8 @@ class Household extends Model {
     this.imageHash,
     this.language,
     this.currency,
+    this.timezone,
+    this.ledgerVersion,
     this.featurePlanner,
     this.featureExpenses,
     this.viewOrdering,
@@ -58,6 +62,8 @@ class Household extends Model {
       imageHash: map['photo_hash'],
       language: map['language'],
       currency: map['currency'],
+      timezone: map['timezone'] as String?,
+      ledgerVersion: map['ledger_version'] as int?,
       featurePlanner: map['planner_feature'] ?? false,
       featureExpenses: map['expenses_feature'] ?? false,
       description: map['description'],
@@ -76,6 +82,7 @@ class Household extends Model {
     String? image,
     String? language,
     String? currency,
+    String? timezone,
     String? description,
     String? link,
     bool? verified,
@@ -90,6 +97,8 @@ class Household extends Model {
         imageHash: imageHash,
         language: language ?? this.language,
         currency: currency ?? this.currency,
+        timezone: timezone ?? this.timezone,
+        ledgerVersion: this.ledgerVersion,
         featurePlanner: featurePlanner ?? this.featurePlanner,
         featureExpenses: featureExpenses ?? this.featureExpenses,
         viewOrdering: viewOrdering ?? this.viewOrdering,
@@ -106,6 +115,8 @@ class Household extends Model {
         imageHash,
         language,
         currency,
+        timezone,
+        ledgerVersion,
         featurePlanner,
         featureExpenses,
         viewOrdering,
@@ -130,6 +141,9 @@ class Household extends Model {
     }
     if (currency != null) {
       data['currency'] = currency;
+    }
+    if (timezone != null) {
+      data['timezone'] = timezone;
     }
     if (featurePlanner != null) {
       data['planner_feature'] = featurePlanner;

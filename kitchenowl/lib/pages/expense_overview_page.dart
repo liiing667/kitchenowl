@@ -349,6 +349,9 @@ class _ExpenseOverviewPageState extends State<ExpenseOverviewPage> {
                                       state.selectedMonthIndex - 1),
                                   endBefore: _offsetToMonthStart(
                                       state.selectedMonthIndex),
+                                  monthKey: state
+                                      .monthOverview[state.selectedMonthIndex]
+                                      ?.monthKey,
                                 ),
                               ),
                             ),

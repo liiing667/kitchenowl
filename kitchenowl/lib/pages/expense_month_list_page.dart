@@ -15,6 +15,7 @@ class ExpenseMonthListPage extends StatefulWidget {
   final ExpenselistSorting sorting;
   final DateTime startAfter;
   final DateTime endBefore;
+  final String? monthKey;
 
   const ExpenseMonthListPage({
     super.key,
@@ -23,6 +24,7 @@ class ExpenseMonthListPage extends StatefulWidget {
     required this.startAfter,
     required this.endBefore,
     required this.household,
+    this.monthKey,
   });
 
   @override
@@ -42,6 +44,7 @@ class _ExpenseMonthListPageState extends State<ExpenseMonthListPage> {
       widget.sorting,
       widget.startAfter,
       widget.endBefore,
+      monthKey: widget.monthKey,
     );
     scrollController.addListener(_scrollListen);
   }

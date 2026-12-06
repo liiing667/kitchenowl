@@ -1,16 +1,28 @@
-from datetime import datetime, timezone, timedelta
-from dateutil.relativedelta import relativedelta
+from datetime import datetime, timezone
 from sqlalchemy.sql.expression import desc
 from sqlalchemy import or_
+from sqlalchemy.orm import selectinload
 from app.errors import NotFoundRequest
 from flask import jsonify, Blueprint
 from flask_jwt_extended import current_user, jwt_required
-from sqlalchemy import func
 from app import db
 from app.helpers import validate_args, authorize_household, RequiredRights
-from app.models import Expense, ExpensePaidFor, ExpenseCategory, HouseholdMember
+from app.models import (
+    Expense,
+    ExpensePaidFor,
+    ExpenseCategory,
+    Household,
+    HouseholdMember,
+    LedgerAudit,
+)
 from app.service.recalculate_balances import recalculateBalances
 from app.service.file_has_access_or_download import file_has_access_or_download
+from app.util.family_expense_ledger import (
+    family_period_bounds,
+    family_month_bounds,
+    family_month_key,
+    summarize_overview_entries,
+)
 from .schemas import (
     GetExpenses,
     AddExpense,
@@ -30,14 +42,29 @@ expenseHousehold = Blueprint("expense", __name__)
 @validate_args(GetExpenses)
 def getAllExpenses(args, household_id):
     filter = [Expense.household_id == household_id]
+    if "month" in args and args["month"]:
+        household = Household.find_by_id(household_id)
+        family_timezone = household.timezone if household else None
+        month_start_utc, month_end_utc = family_month_bounds(
+            args["month"], family_timezone
+        )
+        # Expense.date is stored as UTC wall time in a timezone-naive DateTime.
+        month_start = month_start_utc.replace(tzinfo=None)
+        month_end = month_end_utc.replace(tzinfo=None)
+        filter.extend(
+            [
+                Expense.date >= month_start,
+                Expense.date < month_end,
+            ]
+        )
     if "startAfterId" in args:
         filter.append(Expense.id < args["startAfterId"])
-    if "startAfterDate" in args:
+    if "startAfterDate" in args and "month" not in args:
         filter.append(
             Expense.date
             < datetime.fromtimestamp(args["startAfterDate"] / 1000, timezone.utc)
         )
-    if "endBeforeDate" in args:
+    if "endBeforeDate" in args and "month" not in args:
         filter.append(
             Expense.date
             > datetime.fromtimestamp(args["endBeforeDate"] / 1000, timezone.utc)
@@ -100,6 +127,8 @@ def addExpense(args, household_id):
     member = HouseholdMember.find_by_ids(household_id, args["paid_by"]["id"])
     if not member:
         raise NotFoundRequest()
+    household = Household.find_by_id(household_id)
+    family_timezone = household.timezone if household else None
     expense = Expense()
     expense.name = args["name"]
     expense.amount = args["amount"]
@@ -108,6 +137,10 @@ def addExpense(args, household_id):
         expense.description = args["description"]
     if "date" in args:
         expense.date = datetime.fromtimestamp(args["date"] / 1000, timezone.utc)
+    else:
+        expense.date = datetime.now(timezone.utc)
+    expense.family_month = family_month_key(expense.date, family_timezone)
+    expense.ledger_version = household.ledger_version if household else 1
     if "photo" in args and args["photo"] != expense.photo:
         expense.photo = file_has_access_or_download(args["photo"], expense.photo)
     if "category" in args:
@@ -135,6 +168,7 @@ def addExpense(args, household_id):
             )
             con.user_id = member_for.user_id
             con.expense = expense
+            con.member_version = member_for.member_version
             con.save()
             member_for.expense_balance = (member_for.expense_balance or 0) - (
                 con.factor / factor_sum
@@ -164,6 +198,10 @@ def updateExpense(args, id):  # noqa: C901
         expense.description = args["description"]
     if "date" in args:
         expense.date = datetime.fromtimestamp(args["date"] / 1000, timezone.utc)
+        household = Household.find_by_id(expense.household_id)
+        expense.family_month = family_month_key(
+            expense.date, household.timezone if household else None
+        )
     if "photo" in args and args["photo"] != expense.photo:
         expense.photo = file_has_access_or_download(args["photo"], expense.photo)
     if "category" in args:
@@ -207,9 +245,14 @@ def updateExpense(args, id):  # noqa: C901
                     )
                     con.expense = expense
                     con.user_id = member.user_id
+                    con.member_version = member.member_version
                 con.save()
     if needsRecalculate:
-        recalculateBalances(expense.household_id)
+        recalculateBalances(
+            expense.household_id,
+            actor_user_id=current_user.id,
+            reason="expense_updated",
+        )
     return jsonify(expense.obj_to_dict())
 
 
@@ -222,7 +265,11 @@ def deleteExpenseById(id):
     expense.checkAuthorized()
 
     expense.delete()
-    recalculateBalances(expense.household_id)
+    recalculateBalances(
+        expense.household_id,
+        actor_user_id=current_user.id,
+        reason="expense_deleted",
+    )
     return jsonify({"msg": "DONE"})
 
 
@@ -230,7 +277,25 @@ def deleteExpenseById(id):
 @jwt_required()
 @authorize_household(required=RequiredRights.ADMIN)
 def calculateBalances(household_id):
-    recalculateBalances(household_id)
+    result = recalculateBalances(
+        household_id,
+        actor_user_id=current_user.id,
+        reason="manual_recalculate",
+    )
+    return jsonify({"msg": "DONE", **result})
+
+
+@expenseHousehold.route("/ledger-audit", methods=["GET"])
+@jwt_required()
+@authorize_household(required=RequiredRights.ADMIN)
+def getLedgerAudit(household_id):
+    audits = (
+        LedgerAudit.query.filter_by(household_id=household_id)
+        .order_by(LedgerAudit.id.desc())
+        .limit(200)
+        .all()
+    )
+    return jsonify([audit.obj_to_dict() for audit in audits])
 
 
 @expenseHousehold.route("/categories", methods=["GET"])
@@ -250,123 +315,61 @@ def getExpenseCategories(household_id):
 @authorize_household()
 @validate_args(GetExpenseOverview)
 def getExpenseOverview(args, household_id):
-    thisMonthStart = datetime.now(timezone.utc).date().replace(day=1)
-
     steps = args["steps"] if "steps" in args else 5
     frame = args["frame"] if "frame" in args and args["frame"] is not None else 2
     page = args["page"] if "page" in args and args["page"] is not None else 0
+    household = Household.find_by_id(household_id)
+    family_timezone = household.timezone if household else None
+    ledger_version = household.ledger_version if household else 1
+    now = datetime.now(timezone.utc)
+    personal_user_id = current_user.id if args.get("view") == 1 else None
 
-    factor = 1
-    by_category_query = (
-        Expense.query.filter(
-            Expense.household_id == household_id,
-            Expense.exclude_from_statistics == False,
+    by_step: dict[int, dict] = {}
+    for step_ago in range(page * steps, steps + page * steps):
+        period_start, period_end, _ = family_period_bounds(
+            frame,
+            step_ago,
+            now=now,
+            timezone_name=family_timezone,
         )
-        .group_by(Expense.category_id, ExpenseCategory.id)
-        .join(Expense.category, isouter=True)
-    )
-
-    groupByStr = "YYYY-MM" if "postgresql" in db.engine.name else "%Y-%m"
-    if frame < 3:
-        groupByStr += "-DD" if "postgresql" in db.engine.name else "-%d"
-    if frame < 1:
-        groupByStr += " HH24" if "postgresql" in db.engine.name else " %H"
-
-    # One expression, so SELECT and GROUP BY share a bind parameter: Postgres
-    # treats to_char(date, $1) and to_char(date, $2) as different columns.
-    subframe_day = (
-        func.to_char(Expense.date, groupByStr)
-        if "postgresql" in db.engine.name
-        else func.strftime(groupByStr, Expense.date)
-    )
-
-    by_subframe_query = Expense.query.filter(
-        Expense.household_id == household_id,
-        Expense.exclude_from_statistics == False,
-    ).group_by(subframe_day)
-
-    if "view" in args and args["view"] == 1:
-        filterQuery = (
-            db.session.query(ExpensePaidFor.expense_id)
-            .filter(ExpensePaidFor.user_id == current_user.id)
-            .scalar_subquery()
-        )
-
-        s1 = (
-            ExpensePaidFor.query.with_entities(
-                ExpensePaidFor.expense_id.label("expense_id"),
-                func.sum(ExpensePaidFor.factor).label("total"),
+        query_start = period_start.replace(tzinfo=None)
+        query_end = period_end.replace(tzinfo=None)
+        expenses = (
+            Expense.query.filter(
+                Expense.household_id == household_id,
+                Expense.exclude_from_statistics == False,  # noqa: E712
+                Expense.date >= query_start,
+                Expense.date < query_end,
             )
-            .group_by(ExpensePaidFor.expense_id)
-            .subquery()
+            .options(selectinload(Expense.paid_for))
+            .all()
         )
-        s2 = (
-            ExpensePaidFor.query.with_entities(
-                ExpensePaidFor.expense_id.label("expense_id"),
-                (ExpensePaidFor.factor.cast(db.Float) / s1.c.total).label("factor"),
-            )
-            .filter(ExpensePaidFor.user_id == current_user.id)
-            .join(s1, ExpensePaidFor.expense_id == s1.c.expense_id)
-            .subquery()
+        rows = [
+            {
+                "id": expense.id,
+                "amount": expense.amount,
+                "date": expense.date,
+                "category_id": expense.category_id,
+                "exclude_from_statistics": expense.exclude_from_statistics,
+                "paid_for": [
+                    {"user_id": paid_for.user_id, "factor": paid_for.factor}
+                    for paid_for in expense.paid_for
+                ],
+            }
+            for expense in expenses
+        ]
+        overview = summarize_overview_entries(
+            rows,
+            timezone_name=family_timezone,
+            frame=frame,
+            step_ago=step_ago,
+            now=now,
+            personal_user_id=personal_user_id,
         )
+        overview["ledger_version"] = ledger_version
+        by_step[step_ago] = overview
 
-        factor = s2.c.factor
-
-        by_category_query = by_category_query.filter(Expense.id.in_(filterQuery)).join(
-            s2
-        )
-        by_subframe_query = by_subframe_query.filter(Expense.id.in_(filterQuery)).join(
-            s2
-        )
-
-    def getFilterForStepAgo(stepAgo: int):
-        start = None
-        end = None
-        if frame == 0:  # daily
-            start = datetime.now(timezone.utc).date() - timedelta(days=stepAgo)
-            end = start + timedelta(hours=24)
-        elif frame == 1:  # weekly
-            today = datetime.now(timezone.utc).date()
-            start = today - timedelta(days=today.weekday(), weeks=stepAgo)
-            end = start + timedelta(days=7)
-        elif frame == 2:  # monthly
-            start = thisMonthStart - relativedelta(months=stepAgo)
-            end = start + relativedelta(months=1)
-        elif frame == 3:  # yearly
-            start = datetime.now(timezone.utc).date().replace(
-                day=1, month=1
-            ) - relativedelta(years=stepAgo)
-            end = start + relativedelta(years=1)
-
-        return Expense.date >= start, Expense.date <= end
-
-    def getOverviewForStepAgo(stepAgo: int):
-        return {
-            "by_category": {
-                (e.id or -1): (float(e.balance) or 0)
-                for e in by_category_query.with_entities(
-                    ExpenseCategory.id.label("id"),
-                    func.sum(Expense.amount * factor).label("balance"),
-                )
-                .filter(*getFilterForStepAgo(stepAgo))
-                .all()
-            },
-            "by_subframe": {
-                e.day: (float(e.balance) or 0)
-                for e in by_subframe_query.with_entities(
-                    subframe_day.label("day"),
-                    func.sum(Expense.amount * factor).label("balance"),
-                )
-                .filter(*getFilterForStepAgo(stepAgo))
-                .all()
-            },
-        }
-
-    byStep = {
-        i: getOverviewForStepAgo(i) for i in range(page * steps, steps + page * steps)
-    }
-
-    return jsonify(byStep)
+    return jsonify(by_step)
 
 
 @expenseHousehold.route("/categories", methods=["POST"])

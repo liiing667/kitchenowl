@@ -17,13 +17,21 @@ extension ExpenseApi on ApiService {
     DateTime? startAfter,
     List<ExpenseCategory?>? filter,
     DateTime? endBefore,
+    int? startAfterId,
+    String? monthKey,
     String search = "",
   }) async {
     String url = '${householdPath(household)}$baseRoute?view=${sorting.index}';
-    if (startAfter != null) {
+    if (startAfterId != null) {
+      url += '&startAfterId=$startAfterId';
+    }
+    if (monthKey != null && monthKey.isNotEmpty) {
+      url += '&month=${Uri.encodeQueryComponent(monthKey)}';
+    }
+    if (startAfter != null && monthKey == null) {
       url += '&startAfterDate=${startAfter.toUtc().millisecondsSinceEpoch}';
     }
-    if (endBefore != null) {
+    if (endBefore != null && monthKey == null) {
       url += '&endBeforeDate=${endBefore.toUtc().millisecondsSinceEpoch}';
     }
     if (search.isNotEmpty) {
