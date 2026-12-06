@@ -37,19 +37,38 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
   late AddUpdateExpenseCubit cubit;
   bool isUpdate = false;
 
+  /// Members that can be selected for an expense. Removed members are only
+  /// included when viewing an existing expense they were part of and the user
+  /// has no active membership (re-invited users are shown only once).
+  List<Member> get _members {
+    final members = widget.household.member ?? const <Member>[];
+    return members.where((m) {
+      if (!m.hasLeft) return true;
+      if (!isUpdate) return false;
+      final involved = widget.expense!.paidById == m.id ||
+          widget.expense!.paidFor.any((e) => e.userId == m.id);
+      final hasActiveVersion =
+          members.any((e) => !e.hasLeft && e.id == m.id);
+      return involved && !hasActiveVersion;
+    }).toList();
+  }
+
   @override
   void initState() {
     super.initState();
     isUpdate = widget.expense?.id != null;
     if (widget.expense == null) {
       amountController.text = 0.toStringAsFixed(2);
+      final activeMembers = (widget.household.member ?? const <Member>[])
+          .where((e) => !e.hasLeft)
+          .toList();
       cubit = AddUpdateExpenseCubit(
         widget.household,
         Expense(
           amount: 0,
           paidById: BlocProvider.of<AuthCubit>(context).getUser()?.id ??
-              widget.household.member![0].id,
-          paidFor: widget.household.member!
+              activeMembers[0].id,
+          paidFor: activeMembers
               .map((e) => PaidForModel(userId: e.id, factor: 1))
               .toList(),
         ),
@@ -154,8 +173,7 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                             cubit.setExcludeFromStatistics(widget
                                 .suggestedNames![s]!.excludeFromStatistics);
                             widget.suggestedNames![s]!.paidFor;
-                            for (Member m
-                                in widget.household.member ?? const []) {
+                            for (Member m in _members) {
                               int factor = widget.suggestedNames![s]!.paidFor
                                       .where((e) => e.userId == m.id)
                                       .firstOrNull
@@ -413,7 +431,7 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                               onChanged: (id) {
                                 if (id != null) cubit.setPaidById(id);
                               },
-                              items: (widget.household.member ?? const [])
+                              items: _members
                                   .map(
                                     (user) => DropdownMenuItem<int>(
                                       value: user.id,
@@ -445,12 +463,12 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
               SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, i) => PaidForWidget(
-                    user: widget.household.member![i],
+                    user: _members[i],
                     cubit: cubit,
                     locale:
                         widget.household.currency ?? widget.household.language,
                   ),
-                  childCount: widget.household.member?.length ?? 0,
+                  childCount: _members.length,
                 ),
               ),
               if (isUpdate)

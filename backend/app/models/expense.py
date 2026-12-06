@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped
 
 Model = db.Model
 if TYPE_CHECKING:
-    from app.models import Household, ExpenseCategory, User, File
+    from app.models import Household, ExpenseCategory, HouseholdMember, File
     from app.helpers.db_model_base import DbModelBase
 
     Model = DbModelBase
@@ -26,7 +26,9 @@ class Expense(Model, DbModelAuthorizeMixin):
         db.Integer, db.ForeignKey("expense_category.id")
     )
     photo: Mapped[str | None] = db.Column(db.String(), db.ForeignKey("file.filename"))
-    paid_by_id: Mapped[int] = db.Column(db.Integer, db.ForeignKey("user.id"))
+    paid_by_id: Mapped[int] = db.Column(
+        db.Integer, db.ForeignKey("household_member.id")
+    )
     household_id: Mapped[int] = db.Column(
         db.Integer, db.ForeignKey("household.id"), nullable=False, index=True
     )
@@ -45,10 +47,11 @@ class Expense(Model, DbModelAuthorizeMixin):
             "ExpenseCategory",
         ),
     )
-    paid_by: Mapped["User"] = cast(
-        Mapped["User"],
+    paid_by: Mapped["HouseholdMember"] = cast(
+        Mapped["HouseholdMember"],
         db.relationship(
-            "User",
+            "HouseholdMember",
+            back_populates="expenses_paid",
         ),
     )
     paid_for: Mapped[List["ExpensePaidFor"]] = cast(
@@ -74,6 +77,10 @@ class Expense(Model, DbModelAuthorizeMixin):
         include_columns: list[str] | None = None,
     ) -> dict[str, Any]:
         res = super().obj_to_dict(skip_columns, include_columns)
+        # Expose the user id (instead of the internal household member id) to
+        # keep the API contract stable
+        if "paid_by_id" in res:
+            res["paid_by_id"] = self.paid_by.user_id if self.paid_by else None
         if self.photo_file:
             res["photo_hash"] = self.photo_file.blur_hash
         return res
@@ -82,7 +89,7 @@ class Expense(Model, DbModelAuthorizeMixin):
         res = self.obj_to_dict()
         paidFor = (
             ExpensePaidFor.query.filter(ExpensePaidFor.expense_id == self.id)
-            .join(ExpensePaidFor.user)
+            .join(ExpensePaidFor.member)
             .order_by(ExpensePaidFor.expense_id)
             .all()
         )
@@ -98,9 +105,10 @@ class Expense(Model, DbModelAuthorizeMixin):
             "date": self.date,
             "photo": self.photo,
             "paid_for": [
-                {"factor": e.factor, "username": e.user.username} for e in self.paid_for
+                {"factor": e.factor, "username": e.member.user.username}
+                for e in self.paid_for
             ],
-            "paid_by": self.paid_by.username,
+            "paid_by": self.paid_by.user.username,
         }
         if self.category:
             res["category"] = self.category.obj_to_export_dict()
@@ -123,8 +131,8 @@ class ExpensePaidFor(Model):
     expense_id: Mapped[int] = db.Column(
         db.Integer, db.ForeignKey("expense.id"), primary_key=True
     )
-    user_id: Mapped[int] = db.Column(
-        db.Integer, db.ForeignKey("user.id"), primary_key=True
+    member_id: Mapped[int] = db.Column(
+        db.Integer, db.ForeignKey("household_member.id"), primary_key=True
     )
     factor: Mapped[int] = db.Column(db.Integer())
 
@@ -135,23 +143,36 @@ class ExpensePaidFor(Model):
             back_populates="paid_for",
         ),
     )
-    user: Mapped["User"] = cast(
-        Mapped["User"],
+    member: Mapped["HouseholdMember"] = cast(
+        Mapped["HouseholdMember"],
         db.relationship(
-            "User",
+            "HouseholdMember",
             back_populates="expenses_paid_for",
         ),
     )
 
+    def obj_to_dict(
+        self,
+        skip_columns: list[str] | None = None,
+        include_columns: list[str] | None = None,
+    ) -> dict[str, Any]:
+        res = super().obj_to_dict(skip_columns, include_columns)
+        # Expose the user id (instead of the internal household member id) to
+        # keep the API contract stable
+        if "member_id" in res:
+            res["user_id"] = self.member.user_id if self.member else None
+            del res["member_id"]
+        return res
+
     def obj_to_user_dict(self) -> dict[str, Any]:
-        res = self.user.obj_to_dict()
+        res = self.member.user.obj_to_dict()
         res["factor"] = getattr(self, "factor")
         res["created_at"] = getattr(self, "created_at")
         res["updated_at"] = getattr(self, "updated_at")
         return res
 
     @classmethod
-    def find_by_ids(cls, expense_id: int, user_id: int) -> Self | None:
+    def find_by_ids(cls, expense_id: int, member_id: int) -> Self | None:
         return cls.query.filter(
-            cls.expense_id == expense_id, cls.user_id == user_id
+            cls.expense_id == expense_id, cls.member_id == member_id
         ).first()

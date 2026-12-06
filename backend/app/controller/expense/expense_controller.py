@@ -46,7 +46,8 @@ def getAllExpenses(args, household_id):
     if "view" in args and args["view"] == 1:
         subquery = (
             db.session.query(ExpensePaidFor.expense_id)
-            .filter(ExpensePaidFor.user_id == current_user.id)
+            .join(HouseholdMember, ExpensePaidFor.member_id == HouseholdMember.id)
+            .filter(HouseholdMember.user_id == current_user.id)
             .scalar_subquery()
         )
         filter.append(Expense.id.in_(subquery))
@@ -119,7 +120,7 @@ def addExpense(args, household_id):
             expense.category = category
     if "exclude_from_statistics" in args:
         expense.exclude_from_statistics = args["exclude_from_statistics"]
-    expense.paid_by_id = member.user_id
+    expense.paid_by_id = member.id
     expense.save()
     member.expense_balance = (member.expense_balance or 0) + expense.amount
     member.save()
@@ -133,7 +134,7 @@ def addExpense(args, household_id):
             con = ExpensePaidFor(
                 factor=user_data["factor"],
             )
-            con.user_id = member_for.user_id
+            con.member_id = member_for.id
             con.expense = expense
             con.save()
             member_for.expense_balance = (member_for.expense_balance or 0) - (
@@ -181,20 +182,27 @@ def updateExpense(args, id):  # noqa: C901
             expense.household_id, args["paid_by"]["id"]
         )
         if member:
-            if member.user_id != expense.paid_by_id:
+            if member.id != expense.paid_by_id:
                 needsRecalculate = True
-            expense.paid_by_id = member.user_id
+            expense.paid_by_id = member.id
     expense.save()
     if "paid_for" in args:
         for con in expense.paid_for:
             user_ids = [e["id"] for e in args["paid_for"]]
-            if con.user.id not in user_ids:
+            active_member = HouseholdMember.find_by_ids(
+                expense.household_id, con.member.user_id
+            )
+            if con.member.user_id not in user_ids or (
+                active_member and con.member_id != active_member.id
+            ):
+                # Remove paid_for entries that are no longer part of the
+                # expense or that point to an outdated membership version
                 needsRecalculate = True
                 con.delete()
         for user_data in args["paid_for"]:
             member = HouseholdMember.find_by_ids(expense.household_id, user_data["id"])
             if member:
-                con = ExpensePaidFor.find_by_ids(expense.id, member.user_id)
+                con = ExpensePaidFor.find_by_ids(expense.id, member.id)
                 if con:
                     if "factor" in user_data and user_data["factor"]:
                         if con.factor != user_data["factor"]:
@@ -206,7 +214,7 @@ def updateExpense(args, id):  # noqa: C901
                         factor=user_data["factor"],
                     )
                     con.expense = expense
-                    con.user_id = member.user_id
+                    con.member_id = member.id
                 con.save()
     if needsRecalculate:
         recalculateBalances(expense.household_id)
@@ -288,7 +296,8 @@ def getExpenseOverview(args, household_id):
     if "view" in args and args["view"] == 1:
         filterQuery = (
             db.session.query(ExpensePaidFor.expense_id)
-            .filter(ExpensePaidFor.user_id == current_user.id)
+            .join(HouseholdMember, ExpensePaidFor.member_id == HouseholdMember.id)
+            .filter(HouseholdMember.user_id == current_user.id)
             .scalar_subquery()
         )
 
@@ -305,7 +314,8 @@ def getExpenseOverview(args, household_id):
                 ExpensePaidFor.expense_id.label("expense_id"),
                 (ExpensePaidFor.factor.cast(db.Float) / s1.c.total).label("factor"),
             )
-            .filter(ExpensePaidFor.user_id == current_user.id)
+            .join(HouseholdMember, ExpensePaidFor.member_id == HouseholdMember.id)
+            .filter(HouseholdMember.user_id == current_user.id)
             .join(s1, ExpensePaidFor.expense_id == s1.c.expense_id)
             .subquery()
         )

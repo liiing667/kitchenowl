@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, List, Self, cast
 
 from sqlalchemy.orm import Mapped
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
         Tag,
         Expense,
         ExpenseCategory,
+        ExpensePaidFor,
         User,
         File,
     )
@@ -153,7 +155,9 @@ class Household(Model):
             "view_ordering": self.view_ordering,
             "planner_feature": self.planner_feature,
             "expenses_feature": self.expenses_feature,
-            "member": [m.user.username for m in getattr(self, "member")],
+            "member": [
+                m.user.username for m in getattr(self, "member") if m.is_active
+            ],
             "shoppinglists": [s.name for s in self.shoppinglists],
             "recipes": [s.obj_to_export_dict() for s in self.recipes],
             "items": [s.obj_to_export_dict() for s in self.items],
@@ -164,17 +168,24 @@ class Household(Model):
 class HouseholdMember(Model):
     __tablename__ = "household_member"
 
+    id: Mapped[int] = db.Column(db.Integer, primary_key=True)
     household_id: Mapped[int] = db.Column(
-        db.Integer, db.ForeignKey("household.id"), primary_key=True
+        db.Integer, db.ForeignKey("household.id"), nullable=False, index=True
     )
     user_id: Mapped[int] = db.Column(
-        db.Integer, db.ForeignKey("user.id"), primary_key=True
+        db.Integer, db.ForeignKey("user.id"), nullable=False, index=True
     )
 
     owner: Mapped[bool] = db.Column(db.Boolean(), default=False, nullable=False)
     admin: Mapped[bool] = db.Column(db.Boolean(), default=True, nullable=False)
 
     expense_balance: Mapped[float] = db.Column(db.Float(), default=0, nullable=False)
+
+    # Set once the member has been removed from the household. Removed members
+    # keep their expense history (and balance) but lose all access. Re-adding
+    # the same user creates a new HouseholdMember row, so historical expenses
+    # stay attributed to this (old) version of the membership.
+    left_at: Mapped[datetime | None] = db.Column(db.DateTime, nullable=True)
 
     household: Mapped["Household"] = cast(
         Mapped["Household"],
@@ -190,32 +201,72 @@ class HouseholdMember(Model):
             back_populates="households",
         ),
     )
+    expenses_paid: Mapped[List["Expense"]] = cast(
+        Mapped[List["Expense"]],
+        db.relationship(
+            "Expense",
+            back_populates="paid_by",
+            cascade="all, delete-orphan",
+        ),
+    )
+    expenses_paid_for: Mapped[List["ExpensePaidFor"]] = cast(
+        Mapped[List["ExpensePaidFor"]],
+        db.relationship(
+            "ExpensePaidFor",
+            back_populates="member",
+            cascade="all, delete-orphan",
+        ),
+    )
+
+    @property
+    def is_active(self) -> bool:
+        return self.left_at is None
 
     def obj_to_user_dict(self) -> dict[str, Any]:
         res = self.user.obj_to_dict()
         res["owner"] = getattr(self, "owner")
         res["admin"] = getattr(self, "admin")
         res["expense_balance"] = getattr(self, "expense_balance")
+        res["left_at"] = getattr(self, "left_at")
         return res
 
-    def delete(self):
+    def leave(self):
+        """
+        Removes the member from the household without deleting the row, so the
+        expense history and balance of the member are preserved while access
+        to the household is revoked.
+        """
         if self.owner:
             newOwner = next(
-                (m for m in self.household.member if m.admin and m != self),
-                next((m for m in self.household.member if m != self), None),
+                (
+                    m
+                    for m in self.household.member
+                    if m.is_active and m.admin and m != self
+                ),
+                next(
+                    (
+                        m
+                        for m in self.household.member
+                        if m.is_active and m != self
+                    ),
+                    None,
+                ),
             )
             if newOwner:
                 newOwner.admin = True
                 newOwner.owner = True
                 newOwner.save()
-            super().delete()
-        else:
-            super().delete()
+            self.owner = False
+        self.left_at = datetime.now(timezone.utc)
+        self.save()
 
     @classmethod
     def find_by_ids(cls, household_id: int, user_id: int) -> Self | None:
+        """Returns the active membership of the user in the household"""
         return cls.query.filter(
-            cls.household_id == household_id, cls.user_id == user_id
+            cls.household_id == household_id,
+            cls.user_id == user_id,
+            cls.left_at == None,  # noqa: E711
         ).first()
 
     @classmethod
@@ -224,4 +275,8 @@ class HouseholdMember(Model):
 
     @classmethod
     def find_by_user(cls, user_id: int) -> list[Self]:
-        return cls.query.filter(cls.user_id == user_id).all()
+        """Returns all active memberships of the user"""
+        return cls.query.filter(
+            cls.user_id == user_id,
+            cls.left_at == None,  # noqa: E711
+        ).all()

@@ -43,7 +43,8 @@ class HouseholdImage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.all(8.0),
                 child: AvatarList(
-                  users: household.member!,
+                  users:
+                      household.member!.where((m) => !m.hasLeft).toList(),
                   onTap: enableMembersTap
                       ? () => Navigator.of(context).push(
                             MaterialPageRoute(

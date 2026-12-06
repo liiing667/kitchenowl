@@ -18,7 +18,9 @@ class HouseholdCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final user = BlocProvider.of<AuthCubit>(context).getUser();
-    final member = household.member?.firstWhereOrNull(
+    final activeMembers =
+        household.member?.where((m) => !m.hasLeft).toList();
+    final member = activeMembers?.firstWhereOrNull(
       (m) => user?.id == m.id,
     );
 
@@ -38,10 +40,10 @@ class HouseholdCard extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.home_rounded),
                   title: Text(household.name),
-                  subtitle: household.member == null
+                  subtitle: activeMembers == null
                       ? null
                       : Text(
-                          "${AppLocalizations.of(ctx)!.members}: ${household.member!.length}",
+                          "${AppLocalizations.of(ctx)!.members}: ${activeMembers.length}",
                         ),
                 ),
                 const Divider(),
@@ -94,11 +96,11 @@ class HouseholdCard extends StatelessWidget {
                 ],
               ),
             ),
-            if (household.image?.isEmpty ?? true && household.member != null)
+            if (household.image?.isEmpty ?? true && activeMembers != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(0, 16, 16, 0),
                 child: AvatarList(
-                  users: household.member!,
+                  users: activeMembers,
                   radius: 15,
                 ),
               ),

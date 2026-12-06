@@ -45,7 +45,9 @@ class _HouseholdMemberPageState extends State<HouseholdMemberPage> {
         final hasAdminRights = state.member
                 .firstWhereOrNull(
                   (e) =>
-                      e.id == BlocProvider.of<AuthCubit>(context).getUser()?.id,
+                      e.id ==
+                          BlocProvider.of<AuthCubit>(context).getUser()?.id &&
+                      !e.hasLeft,
                 )
                 ?.hasAdminRights() ??
             false;
@@ -62,7 +64,9 @@ class _HouseholdMemberPageState extends State<HouseholdMemberPage> {
                     final user = await Navigator.of(context)
                         .push<User>(MaterialPageRoute(
                       builder: (ctx) => UserSearchPage(
-                        disabledUser: cubit.state.member,
+                          disabledUser: cubit.state.member
+                              .where((e) => !e.hasLeft)
+                              .toList(),
                       ),
                     ));
                     if (user == null) return;
@@ -85,7 +89,14 @@ class _HouseholdMemberPageState extends State<HouseholdMemberPage> {
                     SliverList(
                       delegate: SliverChildBuilderDelegate(
                         childCount: state.member.length,
-                        (context, i) => Dismissible(
+                        (context, i) => state.member[i].hasLeft
+                            ? UserListTile(
+                                user: state.member[i],
+                                disabled: true,
+                                trailing:
+                                    const Icon(Icons.person_off_rounded),
+                              )
+                            : Dismissible(
                           background: Container(
                             alignment: Alignment.centerLeft,
                             padding: const EdgeInsets.only(left: 16),

@@ -4,6 +4,7 @@ class Member extends User {
   final bool owner;
   final bool admin;
   final double balance;
+  final DateTime? leftAt;
 
   const Member({
     required super.id,
@@ -14,7 +15,12 @@ class Member extends User {
     super.serverAdmin = false,
     this.admin = true,
     this.balance = 0,
+    this.leftAt,
   });
+
+  /// Whether the member has been removed from the household. Removed members
+  /// keep their expense history but no longer have access to the household.
+  bool get hasLeft => leftAt != null;
 
   factory Member.fromUser(
     User user, {
@@ -39,11 +45,15 @@ class Member extends User {
       balance:
           ((map['expense_balance'] as double? ?? 0) * 100).round().toDouble() /
               100,
+      leftAt: map['left_at'] != null
+          ? DateTime.fromMillisecondsSinceEpoch(map['left_at'], isUtc: true)
+              .toLocal()
+          : null,
     );
   }
 
   @override
-  List<Object?> get props => super.props + [owner, admin, balance];
+  List<Object?> get props => super.props + [owner, admin, balance, leftAt];
 
   @override
   Map<String, dynamic> toJson() => {
@@ -74,6 +84,7 @@ class Member extends User {
         balance: balance,
         owner: owner,
         serverAdmin: serverAdmin,
+        leftAt: leftAt,
       );
 
   bool hasAdminRights() => super.hasServerAdminRights() || admin || owner;

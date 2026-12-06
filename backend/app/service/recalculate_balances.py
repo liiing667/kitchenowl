@@ -8,7 +8,7 @@ def recalculateBalances(household_id: int):
         member.expense_balance = float(
             Expense.query.with_entities(func.sum(Expense.amount).label("balance"))
             .filter(
-                Expense.paid_by_id == member.user_id,
+                Expense.paid_by_id == member.id,
                 Expense.household_id == household_id,
             )
             .first()
@@ -16,7 +16,7 @@ def recalculateBalances(household_id: int):
             or 0
         )
         for paid_for in ExpensePaidFor.query.filter(
-            ExpensePaidFor.user_id == member.user_id,
+            ExpensePaidFor.member_id == member.id,
             ExpensePaidFor.expense_id.in_(
                 db.session.query(Expense.id)
                 .filter(Expense.household_id == household_id)

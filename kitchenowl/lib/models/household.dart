@@ -164,7 +164,7 @@ class Household extends Model {
 
   bool hasAdminRights(User user) => (member
           ?.firstWhereOrNull(
-            (e) => user.id == e.id,
+            (e) => user.id == e.id && !e.hasLeft,
           )
           ?.hasAdminRights() ??
       false);

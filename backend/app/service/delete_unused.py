@@ -15,7 +15,9 @@ def deleteUnusedFiles() -> int:
 
 
 def deleteEmptyHouseholds() -> int:
-    householdsToDelete = [h for h in Household.all() if len(h.member) == 0]
+    householdsToDelete = [
+        h for h in Household.all() if not any(m.is_active for m in h.member)
+    ]
     for h in tqdm(
         householdsToDelete,
         desc="Deleting empty households",

@@ -85,6 +85,7 @@ def _require_household_access(household_id: int):
     member = HouseholdMember.find_by_ids(household_id, current_user.id)
     if not member:
         raise NotFoundRequest()
+    return member
 
 
 def _tool_list_households(_args: dict[str, Any]) -> Any:
@@ -615,14 +616,14 @@ def _tool_list_expenses(args: dict[str, Any]) -> Any:
 
 def _tool_create_expense(args: dict[str, Any]) -> Any:
     household_id = int(args["household_id"])
-    _require_household_access(household_id)
+    member = _require_household_access(household_id)
 
     expense = Expense()
     expense.household_id = household_id
     expense.name = str(args["name"]).strip()[:128]
     expense.amount = float(args["amount"])
     expense.description = str(args.get("description", ""))
-    expense.paid_by_id = current_user.id
+    expense.paid_by_id = member.id
 
     date_raw = args.get("date")
     if date_raw:

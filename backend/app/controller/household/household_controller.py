@@ -166,5 +166,7 @@ def putHouseholdMember(args, household_id: int, user_id: int):
 def deleteHouseholdMember(household_id: int, user_id: int):
     hm = HouseholdMember.find_by_ids(household_id, user_id)
     if hm:
-        hm.delete()
+        # Keep the member (and with it the expense history and balance) but
+        # revoke all access to the household
+        hm.leave()
     return jsonify({"msg": "DONE"})

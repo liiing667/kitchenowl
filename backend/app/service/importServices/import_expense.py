@@ -22,22 +22,31 @@ def importExpense(household: Household, args: dict):
         expense.category = category
 
     paid_by = next(
-        (x for x in household.member if x.user.username == args["paid_by"]), None
+        (
+            x
+            for x in household.member
+            if x.is_active and x.user.username == args["paid_by"]
+        ),
+        None,
     )
     if paid_by:
-        expense.paid_by_id = paid_by.user_id
+        expense.paid_by_id = paid_by.id
 
     expense.save()
 
     for paid_for in args["paid_for"]:
         paid_for_member = next(
-            (x for x in household.member if x.user.username == paid_for["username"]),
+            (
+                x
+                for x in household.member
+                if x.is_active and x.user.username == paid_for["username"]
+            ),
             None,
         )
         if not paid_for_member:
             continue
         con = ExpensePaidFor()
         con.expense = expense
-        con.user_id = paid_for_member.user_id
+        con.member_id = paid_for_member.id
         con.factor = paid_for["factor"]
         con.save()
