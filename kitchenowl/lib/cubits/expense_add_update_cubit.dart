@@ -41,6 +41,10 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
             : await ApiService.getInstance().uploadBytes(_state.image!);
       }
       if (expense.id == null) {
+        // Feature guard: don't create expenses while the feature is disabled.
+        if (household.featureExpenses == false) {
+          return;
+        }
         await ApiService.getInstance().addExpense(
           household,
           Expense(

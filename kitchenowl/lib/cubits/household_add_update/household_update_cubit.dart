@@ -13,7 +13,7 @@ import 'household_add_update_cubit.dart';
 
 class HouseholdUpdateCubit
     extends HouseholdAddUpdateCubit<HouseholdUpdateState> {
-  final Household household;
+  Household household;
 
   HouseholdUpdateCubit(this.household)
       : super(LoadingHouseholdUpdateState(
@@ -34,6 +34,7 @@ class HouseholdUpdateCubit
     ApiService.getInstance().onShoppinglistAdd(onShoppinglistAdd);
     ApiService.getInstance().onShoppinglistUpdate(onShoppinglistAdd);
     ApiService.getInstance().onShoppinglistDelete(onShoppinglistDelete);
+    ApiService.getInstance().onHouseholdUpdate(onHouseholdUpdate);
   }
 
   @override
@@ -41,7 +42,51 @@ class HouseholdUpdateCubit
     ApiService.getInstance().offShoppinglistAdd(onShoppinglistAdd);
     ApiService.getInstance().offShoppinglistUpdate(onShoppinglistAdd);
     ApiService.getInstance().offShoppinglistDelete(onShoppinglistDelete);
+    ApiService.getInstance().offHouseholdUpdate(onHouseholdUpdate);
     return super.close();
+  }
+
+  /// Applies household updates made by any member (including other devices)
+  /// so the settings page never shows or submits stale feature flags/names.
+  void onHouseholdUpdate(dynamic data) {
+    if (data is! Map<String, dynamic> ||
+        !data.containsKey('household') ||
+        data['household'] is! Map<String, dynamic>) {
+      return;
+    }
+    final updated = Household.fromJson(
+      Map<String, dynamic>.from(data['household']),
+    );
+    if (updated.id != household.id) {
+      return;
+    }
+    household = updated;
+    _emitFromHousehold(updated);
+  }
+
+  void _emitFromHousehold(
+    Household household, {
+    List<ShoppingList>? shoppingLists,
+    Set<Tag>? tags,
+    List<Category>? categories,
+    List<ExpenseCategory>? expenseCategories,
+  }) {
+    emit(HouseholdUpdateState(
+      name: household.name,
+      featureExpenses: household.featureExpenses ?? true,
+      featurePlanner: household.featurePlanner ?? true,
+      viewOrdering: household.viewOrdering ?? ViewsEnum.values,
+      language: household.language,
+      currency: household.currency,
+      image: household.image,
+      shoppingLists: shoppingLists ?? state.shoppingLists,
+      tags: tags ?? state.tags,
+      categories: categories ?? state.categories,
+      expenseCategories: expenseCategories ?? state.expenseCategories,
+      supportedLanguages: state.supportedLanguages,
+      link: household.link ?? "",
+      description: household.description ?? "",
+    ));
   }
 
   void onShoppinglistAdd(dynamic data) {
@@ -68,22 +113,14 @@ class HouseholdUpdateCubit
 
     Household household = await fHousehold ?? this.household;
 
-    emit(HouseholdUpdateState(
-      name: household.name,
-      featureExpenses: household.featureExpenses ?? true,
-      featurePlanner: household.featurePlanner ?? true,
-      viewOrdering: household.viewOrdering ?? ViewsEnum.values,
-      language: household.language,
-      currency: household.currency,
-      image: household.image,
+    this.household = household;
+    _emitFromHousehold(
+      household,
       shoppingLists: await shoppingLists ?? const [],
       tags: await tags ?? {},
       categories: await categories ?? const [],
       expenseCategories: await expenseCategories ?? const [],
-      supportedLanguages: state.supportedLanguages,
-      link: household.link ?? "",
-      description: household.description ?? "",
-    ));
+    );
   }
 
   @override
@@ -138,18 +175,30 @@ class HouseholdUpdateCubit
     saveHousehold();
   }
 
-  Future<bool> saveHousehold() {
-    return ApiService.getInstance().updateHousehold(household.copyWith(
-      name: state.name,
-      image: state.image,
-      language: state.language,
-      currency: state.currency,
-      featureExpenses: state.featureExpenses,
-      featurePlanner: state.featurePlanner,
-      viewOrdering: state.viewOrdering,
-      link: state.link,
-      description: state.description,
-    ));
+  Future<bool> saveHousehold() async {
+    // Always apply the local edit on top of the most recent known household
+    // object so that we never resubmit stale fields (e.g. an outdated name
+    // from before another device renamed the household).
+    final updated = await ApiService.getInstance().updateHousehold(
+      household.copyWith(
+        name: state.name,
+        image: state.image,
+        language: state.language,
+        currency: state.currency,
+        featureExpenses: state.featureExpenses,
+        featurePlanner: state.featurePlanner,
+        viewOrdering: state.viewOrdering,
+        link: state.link,
+        description: state.description,
+      ),
+    );
+    if (updated != null) {
+      // Adopt the server-authoritative object as the new baseline for the
+      // next save, eliminating the stale-cache overwrites.
+      household = updated;
+    }
+
+    return updated != null;
   }
 
   Future<bool> addTag(String name) async {

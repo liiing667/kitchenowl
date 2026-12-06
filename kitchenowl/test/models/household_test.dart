@@ -36,4 +36,36 @@ void main() {
     // Then
     expect(actual, equals(h));
   });
+
+  test("Household parses household:update socket payload", () {
+    // Simulates the payload emitted by the backend after a feature toggle
+    final payload = {
+      "household": {
+        "id": 7,
+        "name": "Renamed Family",
+        "planner_feature": false,
+        "expenses_feature": true,
+        "view_ordering": ["items", "recipes", "planner", "balances", "more"],
+      },
+    };
+
+    final household = Household.fromJson(
+      Map<String, dynamic>.from(payload['household'] as Map),
+    );
+
+    expect(household.id, 7);
+    expect(household.name, "Renamed Family");
+    expect(household.featurePlanner, false);
+    expect(household.featureExpenses, true);
+  });
+
+  test("Planner view is inactive when planner feature is disabled", () {
+    final enabled = const Household(id: 1, name: "H", featurePlanner: true);
+    final disabled = const Household(id: 1, name: "H", featurePlanner: false);
+
+    expect(ViewsEnum.planner.isViewActive(enabled), isTrue);
+    expect(ViewsEnum.planner.isViewActive(disabled), isFalse);
+    // Non-optional views stay active regardless of feature flags
+    expect(ViewsEnum.items.isViewActive(disabled), isTrue);
+  });
 }

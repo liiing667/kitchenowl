@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kitchenowl/models/household.dart';
@@ -5,6 +6,7 @@ import 'package:kitchenowl/models/item.dart';
 import 'package:kitchenowl/models/planner.dart';
 import 'package:kitchenowl/models/recipe.dart';
 import 'package:kitchenowl/models/shoppinglist.dart';
+import 'package:kitchenowl/services/storage/mem_storage.dart';
 import 'package:kitchenowl/services/transaction_handler.dart';
 import 'package:kitchenowl/services/transactions/planner.dart';
 import 'package:kitchenowl/services/transactions/shoppinglist.dart';
@@ -28,9 +30,21 @@ class PlannerCubit extends Cubit<PlannerCubitState> {
   }
 
   Future<void> add(Recipe recipe, [DateTime? cookingDate]) async {
+    // Client-side guard: when the planner feature is disabled, do not queue
+    // a new meal (not even as an offline transaction). Existing plans stay
+    // available and can still be removed; the backend enforces this as well.
+    // Read the latest cached household because this cubit's household field
+    // is a construction-time snapshot and feature flags may have changed via
+    // a `household:update` socket event.
+    final currentHousehold = (await MemStorage.getInstance().readHouseholds())
+            ?.firstWhereOrNull((e) => e.id == household.id) ??
+        household;
+    if (currentHousehold.featurePlanner == false) {
+      return;
+    }
     await TransactionHandler.getInstance()
         .runTransaction(TransactionPlannerAddRecipe(
-      household: household,
+      household: currentHousehold,
       recipePlan: RecipePlan(recipe: recipe, cookingDate: cookingDate),
     ));
     await refresh();

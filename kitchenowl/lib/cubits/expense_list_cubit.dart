@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kitchenowl/enums/expenselist_sorting.dart';
@@ -6,6 +7,7 @@ import 'package:kitchenowl/models/expense.dart';
 import 'package:kitchenowl/models/expense_category.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/expense_overview.dart';
+import 'package:kitchenowl/services/storage/mem_storage.dart';
 import 'package:kitchenowl/services/storage/storage.dart';
 import 'package:kitchenowl/services/transaction_handler.dart';
 import 'package:kitchenowl/services/transactions/expense.dart';
@@ -34,8 +36,17 @@ class ExpenseListCubit extends Cubit<ExpenseListCubitState> {
   }
 
   Future<void> add(Expense expense) async {
+    // Client-side guard mirroring the backend feature check: when the
+    // expenses feature is disabled, new expenses must not be created (and
+    // must not be queued as offline transactions). Existing data is kept.
+    final currentHousehold = (await MemStorage.getInstance().readHouseholds())
+            ?.firstWhereOrNull((e) => e.id == household.id) ??
+        household;
+    if (currentHousehold.featureExpenses == false) {
+      return;
+    }
     await TransactionHandler.getInstance().runTransaction(TransactionExpenseAdd(
-      household: household,
+      household: currentHousehold,
       expense: expense,
     ));
     await refresh();

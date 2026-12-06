@@ -9,6 +9,7 @@ import 'package:kitchenowl/models/planner.dart';
 import 'package:kitchenowl/models/recipe.dart';
 import 'package:kitchenowl/models/shoppinglist.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
+import 'package:kitchenowl/services/storage/mem_storage.dart';
 import 'package:kitchenowl/services/transaction_handler.dart';
 import 'package:kitchenowl/services/transactions/household.dart';
 import 'package:kitchenowl/services/transactions/planner.dart';
@@ -114,9 +115,17 @@ class RecipeCubit extends Cubit<RecipeState> {
 
   Future<void> addRecipeToPlanner(
       {DateTime? cookingDate, bool updateOnAdd = false}) async {
-    if (state.household != null) {
+    // Use the latest cached household for the feature-flag check because the
+    // in-state household may predate a `household:update` socket event.
+    final currentHousehold = state.household == null
+        ? null
+        : ((await MemStorage.getInstance().readHouseholds())
+                ?.firstWhereOrNull((e) => e.id == state.household!.id) ??
+            state.household!);
+    if (currentHousehold != null &&
+        currentHousehold.featurePlanner != false) {
       await _transactionHandler.runTransaction(TransactionPlannerAddRecipe(
-        household: state.household!,
+        household: currentHousehold,
         recipePlan: RecipePlan(
           recipe: state.recipe,
           cookingDate: cookingDate,

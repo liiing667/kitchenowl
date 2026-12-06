@@ -28,13 +28,21 @@ extension HouseholdApi on ApiService {
     );
   }
 
-  Future<bool> updateHousehold(Household household) async {
+  /// Updates the household and returns the server-authoritative household.
+  ///
+  /// Returning the updated object (instead of just a success flag) allows the
+  /// caller to replace potentially stale local state with the current server
+  /// version, preventing an outdated cached name/feature flag from overwriting
+  /// changes made by another member (last-write-wins on stale objects).
+  Future<Household?> updateHousehold(Household household) async {
     final res = await post(
       '$baseRoute/${household.id}',
       jsonEncode(household.toJson()),
     );
 
-    return res.statusCode == 200;
+    if (res.statusCode != 200) return null;
+
+    return Household.fromJson(jsonDecode(res.body));
   }
 
   Future<Household?> addHousehold(Household household) async {
@@ -77,5 +85,13 @@ extension HouseholdApi on ApiService {
     );
 
     return res.statusCode == 200;
+  }
+
+  void onHouseholdUpdate(dynamic Function(dynamic) handler) {
+    socket.on("household:update", handler);
+  }
+
+  void offHouseholdUpdate(dynamic Function(dynamic) handler) {
+    socket.off("household:update", handler);
   }
 }

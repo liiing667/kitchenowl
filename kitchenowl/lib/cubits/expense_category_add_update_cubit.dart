@@ -21,7 +21,7 @@ class AddUpdateExpenseCategoryCubit
 
   Future<void> saveCategory() async {
     final _state = state;
-    if (_state.isValid()) {
+    if (_state.isValid() && household.featureExpenses != false) {
       await ApiService.getInstance().addExpenseCategory(
         household,
         ExpenseCategory(

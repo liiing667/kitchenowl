@@ -123,6 +123,13 @@ def updateHousehold(args, household_id):
         household.description = args["description"].strip()[:255]
 
     household.save()
+    # Notify all members of the household so that other devices can update
+    # their cached household (feature flags, name, view ordering, ...).
+    socketio.emit(
+        "household:update",
+        {"household": household.obj_to_dict()},
+        to="household/" + str(household_id),
+    )
     return jsonify(household.obj_to_dict())
 
 

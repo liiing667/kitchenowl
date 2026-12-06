@@ -2,7 +2,12 @@ from app.errors import NotFoundRequest
 from flask import jsonify, Blueprint
 from flask_jwt_extended import jwt_required
 from app import db
-from app.helpers import validate_args, authorize_household
+from app.helpers import (
+    validate_args,
+    authorize_household,
+    feature_required,
+    HouseholdFeature,
+)
 from app.models import Recipe, RecipeHistory, Planner
 from .schemas import AddPlannedRecipe, RemovePlannedRecipe
 from datetime import datetime, timedelta, timezone, date
@@ -72,6 +77,7 @@ def getPlanner(household_id):
 @plannerHousehold.route("/recipe", methods=["POST"])
 @jwt_required()
 @authorize_household()
+@feature_required(HouseholdFeature.PLANNER)
 @validate_args(AddPlannedRecipe)
 def addPlannedRecipe(args, household_id):
     recipe = Recipe.find_by_id(args["recipe_id"])

@@ -7,7 +7,13 @@ from flask import jsonify, Blueprint
 from flask_jwt_extended import current_user, jwt_required
 from sqlalchemy import func
 from app import db
-from app.helpers import validate_args, authorize_household, RequiredRights
+from app.helpers import (
+    validate_args,
+    authorize_household,
+    RequiredRights,
+    feature_required,
+    HouseholdFeature,
+)
 from app.models import Expense, ExpensePaidFor, ExpenseCategory, HouseholdMember
 from app.service.recalculate_balances import recalculateBalances
 from app.service.file_has_access_or_download import file_has_access_or_download
@@ -95,6 +101,7 @@ def getExpenseById(id):
 @expenseHousehold.route("", methods=["POST"])
 @jwt_required()
 @authorize_household()
+@feature_required(HouseholdFeature.EXPENSES)
 @validate_args(AddExpense)
 def addExpense(args, household_id):
     member = HouseholdMember.find_by_ids(household_id, args["paid_by"]["id"])
@@ -372,6 +379,7 @@ def getExpenseOverview(args, household_id):
 @expenseHousehold.route("/categories", methods=["POST"])
 @jwt_required()
 @authorize_household()
+@feature_required(HouseholdFeature.EXPENSES)
 @validate_args(AddExpenseCategory)
 def addExpenseCategory(args, household_id):
     category = ExpenseCategory()
