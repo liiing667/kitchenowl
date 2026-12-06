@@ -22,6 +22,35 @@ def test_add_item_by_name(user_client_with_household, shoppinglist_id, item_name
     assert response.status_code == 200
 
 
+def test_add_same_item_by_name_accumulates_description(
+    user_client_with_household, shoppinglist_id, item_name
+):
+    """Two offline devices replaying an add for the same item must accumulate
+    quantities instead of the second add being silently dropped."""
+    client = user_client_with_household
+
+    response = client.post(
+        f"/api/shoppinglist/{shoppinglist_id}/add-item-by-name",
+        json={"name": item_name, "description": "2x"},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        f"/api/shoppinglist/{shoppinglist_id}/add-item-by-name",
+        json={"name": item_name, "description": "3x"},
+    )
+    assert response.status_code == 200
+
+    response = client.get(
+        f"/api/shoppinglist/{shoppinglist_id}/items",
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert len(data) == 1
+    assert data[0]["name"] == item_name
+    assert data[0]["description"] == "5x"
+
+
 def test_get_items(user_client_with_household, shoppinglist_id_with_item, item_name):
     response = user_client_with_household.get(
         f"/api/shoppinglist/{shoppinglist_id_with_item}/items"

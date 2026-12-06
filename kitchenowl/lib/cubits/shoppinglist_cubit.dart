@@ -11,7 +11,9 @@ import 'package:kitchenowl/models/item.dart';
 import 'package:kitchenowl/models/shoppinglist.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
 import 'package:kitchenowl/services/location_service.dart';
+import 'package:kitchenowl/services/offline_shoppinglist_merger.dart';
 import 'package:kitchenowl/services/storage/storage.dart';
+import 'package:kitchenowl/services/storage/transaction_storage.dart';
 import 'package:kitchenowl/services/transactions/category.dart';
 import 'package:kitchenowl/services/transactions/shoppinglist.dart';
 import 'package:kitchenowl/services/transaction_handler.dart';
@@ -164,12 +166,27 @@ class ShoppinglistCubit extends Cubit<ShoppinglistCubitState> {
     final shoppinglist = _state.shoppinglists[shoppinglistId];
     if (shoppinglist == null) return;
 
-    final l = List.of(shoppinglist.items);
-    l.removeWhere((e) => e.id == item.id || e.name == item.name);
-    l.add(item);
-    ShoppinglistSorting.sortShoppinglistItems(l, state.sorting);
+    // Item-level additive merge: same-name items (e.g. another `Milk, 2x`)
+    // accumulate quantities instead of replacing the existing entry.
+    final l = OfflineShoppingListMerger.applyLocally(
+      household: household,
+      shoppingLists: [
+        shoppinglist.copyWith(
+          items: List.of(shoppinglist.items),
+          recentItems: List.of(shoppinglist.recentItems),
+        ),
+      ],
+      transactions: [
+        TransactionShoppingListAddItem(
+          household: household,
+          shoppinglist: shoppinglist,
+          item: item,
+        ),
+      ],
+    ).first.items;
     final recent = List.of(shoppinglist.recentItems);
     recent.removeWhere((e) => e.name == item.name);
+    ShoppinglistSorting.sortShoppinglistItems(l, state.sorting);
     if (_state is SearchShoppinglistCubitState) {
       final result = List.of(_state.result);
       final index = result.indexWhere((e) => e.id == item.id);
@@ -359,14 +376,30 @@ class ShoppinglistCubit extends Cubit<ShoppinglistCubitState> {
 
   Future<Map<int, ShoppingList>> fetchShoppingLists(
       [bool forceOffline = false]) async {
-    final shoppingLists = await TransactionHandler.getInstance()
-        .runTransaction(
-          TransactionShoppingListGet(household: household),
-          forceOffline: forceOffline,
-        )
-        .then((lists) => Map.fromEntries(lists
+    final rawLists = await TransactionHandler.getInstance().runTransaction(
+      TransactionShoppingListGet(household: household),
+      forceOffline: forceOffline,
+    );
+    var shoppingLists = Map.fromEntries(rawLists
+        .map((e) => e.id != null ? MapEntry(e.id!, e) : null)
+        .nonNulls);
+
+    // While offline, fold any queued transactions into the cached snapshot at
+    // item level so the displayed list always shows the merged local state.
+    if (forceOffline) {
+      final pending =
+          await TransactionStorage.getInstance().readTransactions();
+      if (pending.isNotEmpty) {
+        final merged = OfflineShoppingListMerger.applyLocally(
+          household: household,
+          shoppingLists: shoppingLists.values.toList(),
+          transactions: pending,
+        );
+        shoppingLists = Map.fromEntries(merged
             .map((e) => e.id != null ? MapEntry(e.id!, e) : null)
-            .nonNulls));
+            .nonNulls);
+      }
+    }
 
     shoppingLists.forEach((_, l) =>
         ShoppinglistSorting.sortShoppinglistItems(l.items, state.sorting));

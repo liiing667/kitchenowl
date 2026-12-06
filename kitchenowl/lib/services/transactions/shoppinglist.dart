@@ -4,6 +4,7 @@ import 'package:kitchenowl/helpers/item_name.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/item.dart';
 import 'package:kitchenowl/models/shoppinglist.dart';
+import 'package:kitchenowl/services/offline_shoppinglist_merger.dart';
 import 'package:kitchenowl/services/storage/mem_storage.dart';
 import 'package:kitchenowl/services/transaction.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
@@ -123,10 +124,14 @@ class TransactionShoppingListAddItem extends Transaction<bool> {
     final latestShoppingList =
         shoppingLists.where((e) => e.id == shoppinglist.id).firstOrNull;
     if (latestShoppingList == null) return false;
-    latestShoppingList.items.add(ShoppinglistItem.fromItem(item: item));
-    latestShoppingList.recentItems
-        .removeWhere((item) => item.name == this.item.name);
-    MemStorage.getInstance().writeShoppingLists(household, shoppingLists);
+    // Additive, item-level offline state: same-name items accumulate their
+    // quantities instead of replacing each other.
+    final mergedLists = OfflineShoppingListMerger.applyLocally(
+      household: household,
+      shoppingLists: shoppingLists,
+      transactions: [this],
+    );
+    MemStorage.getInstance().writeShoppingLists(household, mergedLists);
 
     return true;
   }
@@ -194,10 +199,14 @@ class TransactionShoppingListRemoveItem extends Transaction<bool> {
     final latestShoppingList =
         shoppingLists.where((e) => e.id == shoppinglist.id).firstOrNull;
     if (latestShoppingList == null) return false;
-    latestShoppingList.items.removeWhere((e) => e.name == item.name);
-    latestShoppingList.recentItems.removeWhere((e) => e.name == item.name);
-    latestShoppingList.recentItems.insert(0, item);
-    MemStorage.getInstance().writeShoppingLists(household, shoppingLists);
+    // Item-level completion mark: removing is matched by normalized name so
+    // a concurrent same-name addition cannot keep the item on the list.
+    final mergedLists = OfflineShoppingListMerger.applyLocally(
+      household: household,
+      shoppingLists: shoppingLists,
+      transactions: [this],
+    );
+    MemStorage.getInstance().writeShoppingLists(household, mergedLists);
 
     return true;
   }
@@ -256,10 +265,12 @@ class TransactionShoppingListRemoveItems extends Transaction<bool> {
     final latestShoppingList =
         shoppingLists.where((e) => e.id == shoppinglist.id).firstOrNull;
     if (latestShoppingList == null) return false;
-    latestShoppingList.items
-        .removeWhere((e) => items.map((e) => e.name).contains(e.name));
-    latestShoppingList.recentItems.insertAll(0, items);
-    MemStorage.getInstance().writeShoppingLists(household, shoppingLists);
+    final mergedLists = OfflineShoppingListMerger.applyLocally(
+      household: household,
+      shoppingLists: shoppingLists,
+      transactions: [this],
+    );
+    MemStorage.getInstance().writeShoppingLists(household, mergedLists);
 
     return true;
   }
@@ -321,24 +332,20 @@ class TransactionShoppingListUpdateItem extends Transaction<bool> {
         shoppingLists.where((e) => e.id == shoppinglist.id).firstOrNull;
     if (latestShoppingList == null) return false;
 
-    if (item is ShoppinglistItem) {
-      final int i = latestShoppingList.items.indexWhere((e) => e.id == item.id);
-      latestShoppingList.items[i] =
-          (item as ShoppinglistItem).copyWith(description: description);
-      MemStorage.getInstance().writeShoppingLists(household, shoppingLists);
-
-      return true;
-    } else if (description.isNotEmpty) {
-      latestShoppingList.items
-          .add(ShoppinglistItem(name: item.name, description: description));
-      latestShoppingList.recentItems
-          .removeWhere((item) => item.name == this.item.name);
-      MemStorage.getInstance().writeShoppingLists(household, shoppingLists);
-
-      return true;
+    if (item is ShoppinglistItem &&
+        !latestShoppingList.items.any((e) => e.id == item.id)) {
+      return false;
     }
+    if (item is! ShoppinglistItem && description.isEmpty) return false;
 
-    return false;
+    final mergedLists = OfflineShoppingListMerger.applyLocally(
+      household: household,
+      shoppingLists: shoppingLists,
+      transactions: [this],
+    );
+    MemStorage.getInstance().writeShoppingLists(household, mergedLists);
+
+    return true;
   }
 
   @override
@@ -399,16 +406,12 @@ class TransactionShoppingListAddRecipeItems extends Transaction<bool> {
         shoppingLists.where((e) => e.id == shoppinglist.id).firstOrNull;
     if (latestShoppingList == null) return false;
 
-    for (final item in items) {
-      final int i = latestShoppingList.items.indexWhere((e) => e.id == item.id);
-      if (i >= 0) {
-        latestShoppingList.items[i] = item.toShoppingListItem();
-      } else {
-        latestShoppingList.items.add(item.toShoppingListItem());
-        latestShoppingList.recentItems.removeWhere((e) => e.name == item.name);
-      }
-    }
-    MemStorage.getInstance().writeShoppingLists(household, shoppingLists);
+    final mergedLists = OfflineShoppingListMerger.applyLocally(
+      household: household,
+      shoppingLists: shoppingLists,
+      transactions: [this],
+    );
+    MemStorage.getInstance().writeShoppingLists(household, mergedLists);
 
     return true;
   }

@@ -335,6 +335,26 @@ def addShoppinglistItemByName(args, id):
             },
             to="household/" + str(shoppinglist.household_id),
         )
+    elif "description" in args and args["description"]:
+        # Item-level additive merge: when two devices (or two offline
+        # transactions) add the same item, accumulate quantities/descriptions
+        # instead of keeping only the first write. An empty description from a
+        # plain add still counts as a single unit.
+        con.description = description_merger.merge(
+            con.description or "", args["description"]
+        )
+        con.save()
+
+        History.create_added(shoppinglist, item, args["description"])
+
+        socketio.emit(
+            "shoppinglist_item:add",
+            {
+                "item": con.obj_to_item_dict(),
+                "shoppinglist": shoppinglist.obj_to_dict(),
+            },
+            to="household/" + str(shoppinglist.household_id),
+        )
 
     return jsonify(item.obj_to_dict())
 

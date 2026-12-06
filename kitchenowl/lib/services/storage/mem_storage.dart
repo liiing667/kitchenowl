@@ -71,7 +71,11 @@ class MemStorage {
   }
 
   Future<void> clearShoppingLists(Household household) async {
-    _shoppinglists = {};
+    // Only drop the requested household's cache. Resetting the whole map
+    // would discard every household's offline state on logout/switch and
+    // could surface another household's stale data after a re-login.
+    _shoppinglists.remove(household.id);
+    await persistentStorage?.clearShoppingLists(household);
   }
 
   Future<void> writeShoppingLists(
@@ -98,7 +102,8 @@ class MemStorage {
   }
 
   Future<void> clearRecipes(Household household) async {
-    _recipes = {};
+    _recipes.remove(household.id);
+    await persistentStorage?.clearRecipes(household);
   }
 
   Map<int, List<Category>?> _categories = {};
@@ -121,7 +126,8 @@ class MemStorage {
   }
 
   Future<void> clearCategories(Household household) async {
-    _categories = {};
+    _categories.remove(household.id);
+    await persistentStorage?.clearCategories(household);
   }
 
   Map<int, Set<Tag>?> _tags = {};
@@ -143,7 +149,8 @@ class MemStorage {
   }
 
   Future<void> clearTags(Household household) async {
-    _tags = {};
+    _tags.remove(household.id);
+    await persistentStorage?.clearTags(household);
   }
 
   List<Household>? _households;
