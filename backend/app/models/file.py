@@ -4,12 +4,18 @@ from typing import Self, TYPE_CHECKING, cast
 from flask_jwt_extended import current_user
 from app import db
 from app.config import UPLOAD_FOLDER
-from app.errors import ForbiddenRequest
+from app.errors import ForbiddenRequest, UnauthorizedRequest
 from app.helpers import DbModelAuthorizeMixin
-from app.models.recipe import RecipeVisibility
 from app.models.user import User
 import os
 from sqlalchemy.orm import Mapped
+
+from app.models.household import HouseholdMember
+from app.service.file_access_adjudicator import (
+    FileReference,
+    FileReferenceKind,
+    adjudicate_file_access,
+)
 
 Model = db.Model
 if TYPE_CHECKING:
@@ -86,26 +92,90 @@ class File(Model, DbModelAuthorizeMixin):
             and not self.profile_picture
         )
 
+    def collect_references(self) -> list[FileReference]:
+        """Collect every current row referencing this filename.
+
+        The legacy one-to-one ORM relationships cannot represent a filename
+        reused by several recipes or other entry types.  Query the foreign keys
+        directly so a multi-reference attachment is adjudicated as a whole.
+        """
+        from app.models import Expense, Household, Recipe, User
+
+        references: list[FileReference] = []
+
+        for household in Household.query.filter(Household.photo == self.filename).all():
+            references.append(
+                FileReference(
+                    kind=FileReferenceKind.HOUSEHOLD,
+                    household_id=household.id,
+                    entry_id=household.id,
+                )
+            )
+
+        for recipe in Recipe.query.filter(Recipe.photo == self.filename).all():
+            references.append(
+                FileReference(
+                    kind=FileReferenceKind.RECIPE,
+                    household_id=recipe.household_id,
+                    entry_id=recipe.id,
+                    visibility=recipe.visibility,
+                )
+            )
+
+        for expense in Expense.query.filter(Expense.photo == self.filename).all():
+            references.append(
+                FileReference(
+                    kind=FileReferenceKind.EXPENSE,
+                    household_id=expense.household_id,
+                    entry_id=expense.id,
+                )
+            )
+
+        for user in User.query.filter(User.photo == self.filename).all():
+            references.append(
+                FileReference(
+                    kind=FileReferenceKind.PROFILE,
+                    entry_id=user.id,
+                )
+            )
+
+        return references
+
     def checkAuthorized(
         self, requires_admin: bool = False, household_id: int | None = None
     ):
-        if self.created_by and current_user and self.created_by == current_user.id:
-            pass  # created by user can access his pictures
-        elif self.profile_picture and current_user:
-            pass  # profile pictures are public for logged in users
-        elif self.recipe:
-            if self.recipe.visibility == RecipeVisibility.PRIVATE:
-                super().checkAuthorized(
-                    household_id=self.recipe.household_id, requires_admin=requires_admin
-                )
-        elif self.household and current_user:
-            pass  # profile pictures are public for logged in users
-        elif self.expense:
-            super().checkAuthorized(
-                household_id=self.expense.household_id, requires_admin=requires_admin
-            )
-        else:
-            raise ForbiddenRequest()
+        references = self.collect_references()
+        member_household_ids: set[int] = set()
+        admin_household_ids: set[int] = set()
+
+        if current_user:
+            memberships = HouseholdMember.find_by_user(current_user.id)
+            member_household_ids = {
+                membership.household_id for membership in memberships
+            }
+            admin_household_ids = {
+                membership.household_id
+                for membership in memberships
+                if membership.admin or membership.owner
+            }
+
+        verdict = adjudicate_file_access(
+            authenticated=bool(current_user),
+            is_server_admin=bool(current_user and current_user.admin),
+            is_creator=bool(current_user and self.created_by == current_user.id),
+            references=references,
+            member_household_ids=member_household_ids,
+            member_admin_household_ids=admin_household_ids,
+            explicit_household_id=household_id,
+            requires_admin=requires_admin,
+        )
+
+        if verdict.allowed:
+            return
+
+        if not current_user:
+            raise UnauthorizedRequest()
+        raise ForbiddenRequest(verdict.reason or "Request forbidden")
 
     @classmethod
     def find(cls, filename: str) -> Self | None:
