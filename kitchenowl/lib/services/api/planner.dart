@@ -44,6 +44,34 @@ extension PlannerApi on ApiService {
     return res.statusCode == 200;
   }
 
+  /// Atomically replace the plan reference at [cookingDate] from
+  /// [oldRecipeId] to [newRecipeId].  The date slot keeps its identity while
+  /// the recipe reference is swapped in one server transaction, so the old
+  /// recipe's quantities are not left attached to the same date.  User
+  /// manually added shopping items are unaffected.
+  Future<Map<String, dynamic>?> replacePlannedRecipe(
+    Household household, {
+    required int oldRecipeId,
+    required int newRecipeId,
+    DateTime? cookingDate,
+    int? yields,
+  }) async {
+    final body = <String, dynamic>{
+      'old_recipe_id': oldRecipeId,
+      'new_recipe_id': newRecipeId,
+    };
+    if (cookingDate != null) {
+      body['cooking_date'] = cookingDate.millisecondsSinceEpoch;
+    }
+    if (yields != null) body['yields'] = yields;
+    final res = await post(
+      '${householdPath(household)}$baseRoute/replace',
+      jsonEncode(body),
+    );
+    if (res.statusCode != 200) return null;
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
   Future<List<Recipe>?> getRecentPlannedRecipes(
     Household household,
     int? page,

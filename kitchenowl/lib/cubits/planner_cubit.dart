@@ -36,6 +36,29 @@ class PlannerCubit extends Cubit<PlannerCubitState> {
     await refresh();
   }
 
+  /// Replace the meal reference at [cookingDate] from [oldRecipe] to
+  /// [newRecipe] in one atomic server operation, then refresh the weekly
+  /// plan.  The date slot's reference is swapped (so the old recipe is not
+  /// left on the same date) while manually added shopping items are managed
+  /// independently and preserved.
+  Future<void> replace(
+    Recipe oldRecipe,
+    Recipe newRecipe, [
+    DateTime? cookingDate,
+    int? yields,
+  ]) async {
+    await TransactionHandler.getInstance().runTransaction(
+      TransactionPlannerReplaceRecipe(
+        household: household,
+        oldRecipeId: oldRecipe.id,
+        newRecipeId: newRecipe.id,
+        cookingDate: cookingDate,
+        yields: yields,
+      ),
+    );
+    await refresh();
+  }
+
   Future<void> refresh() async {
     if (_refreshLock) return;
     _refreshLock = true;

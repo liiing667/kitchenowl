@@ -1,10 +1,11 @@
 from app.errors import NotFoundRequest
 from flask import jsonify, Blueprint
 from flask_jwt_extended import jwt_required
-from app import db
+from app import db, socketio
 from app.helpers import validate_args, authorize_household
 from app.models import Recipe, RecipeHistory, Planner
-from .schemas import AddPlannedRecipe, RemovePlannedRecipe
+from app.util.weekly_plan_sync import iso_week_key
+from .schemas import AddPlannedRecipe, RemovePlannedRecipe, ReplacePlannedRecipe
 from datetime import datetime, timedelta, timezone, date
 
 
@@ -39,6 +40,20 @@ def next_weekday(weekday_number: int) -> date:
     next_date = today + timedelta(days=days_ahead)
 
     return next_date
+
+
+def resolve_planner_cooking_date(args: dict) -> date:
+    """Resolve the date-key used by planner endpoints.
+
+    ``cooking_date`` is a UTC epoch-millisecond timestamp; the legacy
+    ``day`` (0=Monday..6=Sunday) is mapped to the next occurrence.  When
+    neither is supplied the sentinel ``date.min`` denotes an undated plan.
+    """
+    if "cooking_date" in args:
+        return datetime.fromtimestamp(args["cooking_date"] / 1000, timezone.utc).date()
+    if "day" in args:
+        return next_weekday(args["day"])
+    return date.min
 
 
 @plannerHousehold.route("/recipes", methods=["GET"])
@@ -109,6 +124,86 @@ def addPlannedRecipe(args, household_id):
         RecipeHistory.create_added(recipe, household_id)
 
     return jsonify(recipe.obj_to_dict())
+
+
+@plannerHousehold.route("/replace", methods=["POST"])
+@jwt_required()
+@authorize_household()
+@validate_args(ReplacePlannedRecipe)
+def replacePlannedRecipe(args, household_id):
+    """Atomically replace the meal reference of one date slot.
+
+    This is the server-side primitive for the weekly-plan meal replacement
+    flow: the slot identified by ``(household, cooking_date, old_recipe)``
+    is deleted and a new slot referencing ``new_recipe`` is created on the
+    *same* date in one transaction.  The date therefore never keeps the old
+    recipe reference (which previously happened when a client deleted and
+    re-added in two non-atomic calls).  Manual shopping-list items are not
+    part of the planner reference and are left untouched; week-scoped
+    quantity reconciliation is handled by the weekly-plan sync engine.
+    """
+    old_recipe = Recipe.find_by_id(args["old_recipe_id"])
+    new_recipe = Recipe.find_by_id(args["new_recipe_id"])
+    if not old_recipe or not new_recipe:
+        raise NotFoundRequest()
+    old_recipe.checkAuthorized()
+    new_recipe.checkAuthorized()
+
+    cooking_date = resolve_planner_cooking_date(args)
+    planner = Planner.find_by_datetime(
+        household_id=household_id,
+        recipe_id=old_recipe.id,
+        cooking_date=cooking_date,
+    )
+    if planner is None and cooking_date == date.min:
+        # Undated (legacy) plan rows are keyed with date.min.
+        planner = Planner.find_by_datetime(
+            household_id=household_id,
+            recipe_id=old_recipe.id,
+            cooking_date=date.min,
+        )
+    if planner is None:
+        raise NotFoundRequest()
+
+    # Preserve the exact stored slot timestamp (usually local-midnight naive).
+    slot_cooking_datetime = planner.cooking_date
+    replacement_yields = args["yields"] if "yields" in args else planner.yields
+    replaced_from_recipe_id = planner.recipe_id
+
+    # Atomic reference swap on the same date slot.
+    db.session.delete(planner)
+    db.session.flush()
+    new_planner = Planner()
+    new_planner.recipe_id = new_recipe.id
+    new_planner.household_id = household_id
+    new_planner.cooking_date = slot_cooking_datetime
+    new_planner.yields = replacement_yields
+    db.session.add(new_planner)
+    db.session.commit()
+
+    RecipeHistory.create_dropped(old_recipe, household_id)
+    RecipeHistory.create_added(new_recipe, household_id)
+
+    slot_date = (
+        slot_cooking_datetime.date()
+        if isinstance(slot_cooking_datetime, datetime)
+        else slot_cooking_datetime
+    )
+    result = new_planner.obj_to_full_dict()
+    result["week_key"] = iso_week_key(slot_date)
+    result["replacement"] = {
+        "household_id": household_id,
+        "cooking_date": slot_date.isoformat(),
+        "week_key": result["week_key"],
+        "old_recipe_id": replaced_from_recipe_id,
+        "new_recipe_id": new_recipe.id,
+    }
+    socketio.emit(
+        "planner:replaced",
+        {"planner": result, "replacement": result["replacement"]},
+        to="household/" + str(household_id),
+    )
+    return jsonify(result)
 
 
 @plannerHousehold.route("/recipe/<int:id>", methods=["DELETE"])

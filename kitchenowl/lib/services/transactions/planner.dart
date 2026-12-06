@@ -181,6 +181,72 @@ class TransactionPlannerRemoveRecipe extends Transaction<bool> {
   }
 }
 
+class TransactionPlannerReplaceRecipe extends Transaction<Map<String, dynamic>?> {
+  final Household household;
+  final int oldRecipeId;
+  final int newRecipeId;
+  final DateTime? cookingDate;
+  final int? yields;
+
+  TransactionPlannerReplaceRecipe({
+    required this.household,
+    required this.oldRecipeId,
+    required this.newRecipeId,
+    this.cookingDate,
+    this.yields,
+    DateTime? timestamp,
+  }) : super.internal(
+          timestamp ?? DateTime.now(),
+          "TransactionPlannerReplaceRecipe",
+        );
+
+  factory TransactionPlannerReplaceRecipe.fromJson(
+    Map<String, dynamic> map,
+    DateTime timestamp,
+  ) =>
+      TransactionPlannerReplaceRecipe(
+        household: Household.fromJson(map['household']),
+        oldRecipeId: map['old_recipe_id'] as int,
+        newRecipeId: map['new_recipe_id'] as int,
+        cookingDate: map['cooking_date'] != null
+            ? DateTime.fromMillisecondsSinceEpoch(map['cooking_date'] as int)
+            : null,
+        yields: map['yields'] as int?,
+        timestamp: timestamp,
+      );
+
+  @override
+  bool get saveTransaction => true;
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()
+    ..addAll({
+      "household": household.toJsonWithId(),
+      "old_recipe_id": oldRecipeId,
+      "new_recipe_id": newRecipeId,
+      "cooking_date": cookingDate?.millisecondsSinceEpoch,
+      "yields": yields,
+    });
+
+  @override
+  Future<Map<String, dynamic>?> runLocal() async {
+    // The replace is an online authoritative operation; offline replay is
+    // handled by the transaction queue like the other planner mutations.
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> runOnline() {
+    return ApiService.getInstance().replacePlannedRecipe(
+      household,
+      oldRecipeId: oldRecipeId,
+      newRecipeId: newRecipeId,
+      cookingDate: cookingDate,
+      yields: yields,
+    );
+  }
+}
+
 class TransactionPlannerRefreshSuggestedRecipes
     extends Transaction<List<Recipe>> {
   final Household household;

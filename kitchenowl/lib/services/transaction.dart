@@ -19,6 +19,8 @@ abstract class Transaction<T> extends Model {
         TransactionPlannerAddRecipe.fromJson(m, t),
     "TransactionPlannerRemoveRecipe": (m, t) =>
         TransactionPlannerRemoveRecipe.fromJson(m, t),
+    "TransactionPlannerReplaceRecipe": (m, t) =>
+        TransactionPlannerReplaceRecipe.fromJson(m, t),
   };
 
   bool get saveTransaction => false;
