@@ -7,7 +7,6 @@ from sqlalchemy.orm import Mapped
 
 from app import db
 from app.helpers import DbModelAuthorizeMixin
-from app.util import description_merger
 from app.util.normalize_item_name import unaccent
 
 Model = db.Model
@@ -115,58 +114,9 @@ class Item(Model, DbModelAuthorizeMixin):
         if other.household_id != self.household_id:
             return
 
-        from app.models import RecipeItems
-        from app.models import History
-        from app.models import ShoppinglistItems
+        from app.service.item_identity_service import merge_item_identities
 
-        if not self.default_key and other.default_key:
-            self.default_key = other.default_key
-
-        if not self.category_id and other.category_id:
-            self.category_id = other.category_id
-
-        if not self.icon and other.icon:
-            self.icon = other.icon
-
-        for ri in RecipeItems.query.filter(RecipeItems.item_id == other.id).all():
-            ri: RecipeItems
-            existingRi = RecipeItems.find_by_ids(ri.recipe_id, self.id)
-            if not existingRi:
-                ri.item_id = self.id
-                db.session.add(ri)
-            else:
-                existingRi.description = description_merger.merge(
-                    existingRi.description, ri.description
-                )
-                db.session.delete(ri)
-                db.session.add(existingRi)
-
-        for si in ShoppinglistItems.query.filter(
-            ShoppinglistItems.item_id == other.id
-        ).all():
-            si: ShoppinglistItems
-            existingSi = ShoppinglistItems.find_by_ids(si.shoppinglist_id, self.id)
-            if not existingSi:
-                si.item_id = self.id
-                db.session.add(si)
-            else:
-                existingSi.description = description_merger.merge(
-                    existingSi.description, si.description
-                )
-                db.session.delete(si)
-                db.session.add(existingSi)
-
-        for history in History.query.filter(History.item_id == other.id).all():
-            history.item_id = self.id
-            db.session.add(history)
-
-        try:
-            db.session.add(self)
-            db.session.commit()
-            other.delete()
-        except Exception as e:
-            db.session.rollback()
-            raise e
+        merge_item_identities(self, other)
 
     @classmethod
     def create_by_name(

@@ -1,5 +1,6 @@
 from .user import User
 from .item import Item
+from .item_alias import ItemAlias
 from .association import Association
 from .expense import Expense, ExpensePaidFor
 from .settings import Settings
