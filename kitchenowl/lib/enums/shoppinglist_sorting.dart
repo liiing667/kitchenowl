@@ -18,6 +18,14 @@ enum ShoppinglistSorting {
         break;
       case ShoppinglistSorting.algorithmic:
         shoppinglist.sort((a, b) {
+          // Explicit manual ordering always wins over the algorithm.
+          final bool aManual = a.manualOrdering != null;
+          final bool bManual = b.manualOrdering != null;
+          if (aManual || bManual) {
+            if (aManual != bManual) return aManual ? -1 : 1;
+            final manual = a.manualOrdering!.compareTo(b.manualOrdering!);
+            if (manual != 0) return manual;
+          }
           final int ordering = a.ordering.compareTo(b.ordering);
           // Ordering of 0 means not sortable and should be at the back
           if (ordering != 0 && a.ordering == 0) return 1;

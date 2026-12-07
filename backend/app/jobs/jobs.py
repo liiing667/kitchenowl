@@ -83,17 +83,29 @@ def daily():
     # task for all households
     for household in Household.all():
         # shopping tasks
-        shopping_instances = clusterShoppings(
-            cast(
-                Shoppinglist,
-                Shoppinglist.query.filter(
-                    Shoppinglist.household_id == household.id
-                ).first(),
-            ).id
+        shoppinglist = cast(
+            Shoppinglist,
+            Shoppinglist.query.filter(
+                Shoppinglist.household_id == household.id
+            ).first(),
         )
+        if shoppinglist is None:
+            # Household without a shopping list has no purchase history.
+            computeRecipeSuggestions(household.id)
+            Recipe.compute_suggestion_ranking(household.id)
+            continue
+        shopping_instances = clusterShoppings(shoppinglist.id)
         if shopping_instances:
-            findItemOrdering(shopping_instances)
-            findItemSuggestions(shopping_instances)
+            findItemOrdering(
+                shopping_instances,
+                household_id=household.id,
+                shoppinglist_id=shoppinglist.id,
+            )
+            findItemSuggestions(
+                shopping_instances,
+                household_id=household.id,
+                shoppinglist_id=shoppinglist.id,
+            )
         # recipe planner tasks
         computeRecipeSuggestions(household.id)
         Recipe.compute_suggestion_ranking(household.id)

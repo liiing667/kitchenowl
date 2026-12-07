@@ -67,6 +67,11 @@ class Item(Model, DbModelAuthorizeMixin):
 
     # determines order of items in the shoppinglist
     ordering = db.Column(db.Integer, server_default="0")
+    # explicit user-managed ordering; when set it always wins over the
+    # algorithmically computed ordering above
+    manual_ordering: Mapped[int | None] = db.Column(
+        db.Integer, nullable=True, server_default=None
+    )
     # frequency of item, used for item suggestions
     support = db.Column(db.Float, server_default="0.0")
 

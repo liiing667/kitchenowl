@@ -1,9 +1,27 @@
 from app import app, db
 from app.models import Item
+from app.service.suggestion_scope import build_scope, current_catalog_version
 import copy
 
 
-def findItemOrdering(shopping_instances):
+def findItemOrdering(
+    shopping_instances,
+    household_id: int,
+    shoppinglist_id: int | None = None,
+):
+    """Store the algorithmic ordering for one household's items.
+
+    Items with an explicit ``manual_ordering`` keep their user-managed
+    priority; the algorithm only writes to items of the given household so a
+    job run can never touch another household's catalog.
+    """
+    scope_epoch = build_scope(
+        household_id, None, shoppinglist_id, current_catalog_version(household_id)
+    )
+    app.logger.info(
+        "item ordering job for household %s scope %s", household_id, scope_epoch
+    )
+
     # sort the items according to each shopping course
     sorter = ItemSort()
     for items in shopping_instances:
@@ -11,12 +29,21 @@ def findItemOrdering(shopping_instances):
     order = sorter.topologicalSort()
 
     # store the ordering directly in each item
-    for ord in range(len(order)):
-        item_id = order[ord]
+    algorithmic_ordinal = 0
+    for item_id in order:
         item = Item.find_by_id(item_id)
-        if item:
-            item.ordering = ord + 1
-            db.session.add(item)
+        if item is None or item.household_id != household_id:
+            # Household boundary: never overwrite another household's items.
+            continue
+        if item.manual_ordering:
+            # Manual ordering always keeps priority over the algorithm.
+            app.logger.info(
+                "item %s keeps manual_ordering=%s", item.id, item.manual_ordering
+            )
+            continue
+        algorithmic_ordinal += 1
+        item.ordering = algorithmic_ordinal
+        db.session.add(item)
 
     # commit changes to db
     db.session.commit()

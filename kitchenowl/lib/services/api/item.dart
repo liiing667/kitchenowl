@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:kitchenowl/helpers/suggestion_scope.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/item.dart';
 import 'package:kitchenowl/models/recipe.dart';
@@ -40,6 +41,17 @@ extension ItemApi on ApiService {
     Household household,
     String query,
   ) async {
+    final result = await searchItemWithScope(household, query);
+    return result?.items;
+  }
+
+  /// Searches items and additionally returns the catalog scope header so the
+  /// caller can discard completions of another household or catalog version.
+  Future<({List<ItemWithDescription> items, SuggestionScope? scope})?>
+      searchItemWithScope(
+    Household household,
+    String query,
+  ) async {
     final res = await get(
       '${householdPath(household)}$baseRoute/search',
       queryParameters: {
@@ -50,7 +62,12 @@ extension ItemApi on ApiService {
 
     final body = List.from(jsonDecode(res.body));
 
-    return body.map((e) => ItemWithDescription.fromJson(e)).toList();
+    return (
+      items: body.map((e) => ItemWithDescription.fromJson(e)).toList(),
+      scope: SuggestionScope.tryParse(
+        res.headers['x-suggestion-scope'],
+      ),
+    );
   }
 
   Future<bool> deleteItem(Item item) async {

@@ -1,9 +1,10 @@
 from app.helpers import validate_args, authorize_household
-from flask import jsonify, Blueprint
+from flask import jsonify, Blueprint, make_response
 from app.errors import InvalidUsage, NotFoundRequest
 import app.util.description_splitter as description_splitter
 from flask_jwt_extended import jwt_required
 from app.models import Item, RecipeItems, Recipe, Category
+from app.service.suggestion_scope import SCOPE_HEADER, current_scope
 from .schemas import SearchByNameRequest, UpdateItem, AddItem
 
 item = Blueprint("item", __name__)
@@ -62,12 +63,18 @@ def deleteItemById(id):
 @validate_args(SearchByNameRequest)
 def searchItemByName(args, household_id):
     query, description = description_splitter.split(args["query"])
-    return jsonify(
-        [
-            e.obj_to_dict() | {"description": description}
-            for e in Item.search_name(query, household_id)
-        ]
+    response = make_response(
+        jsonify(
+            [
+                e.obj_to_dict() | {"description": description}
+                for e in Item.search_name(query, household_id)
+            ]
+        )
     )
+    # The catalog scope lets the client discard completions computed against
+    # an older household/category/catalog version.
+    response.headers[SCOPE_HEADER] = current_scope(household_id, None)
+    return response
 
 
 @itemHousehold.route("", methods=["POST"])
@@ -92,6 +99,8 @@ def addItem(args, household_id):
             raise InvalidUsage()
     if "icon" in args:
         item.icon = args["icon"]
+    if "manual_ordering" in args:
+        item.manual_ordering = args["manual_ordering"]
     item.save()
 
     return jsonify(item.obj_to_dict())
@@ -122,6 +131,8 @@ def updateItem(args, id):
         newName: str = args["name"].strip()[:128]
         if not Item.find_by_name(item.household_id, newName):
             item.name = newName
+    if "manual_ordering" in args:
+        item.manual_ordering = args["manual_ordering"]
     item.save()
 
     if "merge_item_id" in args and args["merge_item_id"] != id:

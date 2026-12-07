@@ -1,4 +1,4 @@
-from flask import jsonify, Blueprint
+from flask import jsonify, Blueprint, make_response
 from flask_jwt_extended import current_user, jwt_required
 from app import db
 from app.models import (
@@ -9,6 +9,13 @@ from app.models import (
     Association,
     ShoppinglistItems,
     ShoppinglistLocation,
+)
+from app.service.suggestion_scope import (
+    SCOPE_HEADER,
+    SCOPE_STATUS_HEADER,
+    STATUS_ACTIVE,
+    current_scope,
+    dedupe_suggestions,
 )
 from app.helpers import validate_args, authorize_household
 from .schemas import (
@@ -78,7 +85,13 @@ def getShoppinglists(args, household_id):
 
     orderby = [Item.name]
     if "orderby" in args and args["orderby"] == 1:
-        orderby = [Item.ordering == 0, Item.ordering]
+        # Manual ordering overlay first, then the algorithmic ordering.
+        orderby = [
+            Item.manual_ordering.is_(None),
+            Item.manual_ordering,
+            Item.ordering == 0,
+            Item.ordering,
+        ]
 
     items = {}
     for shoppinglist in shoppinglists:
@@ -192,7 +205,14 @@ def getAllShoppingListItems(args, id):
     orderby = [Item.name]
     if "orderby" in args:
         if args["orderby"] == 1:
-            orderby = [Item.ordering == 0, Item.ordering]
+            # Manual ordering overlay first, then algorithmic ordering;
+            # ordering == 0 means "not sortable" and stays at the back.
+            orderby = [
+                Item.manual_ordering.is_(None),
+                Item.manual_ordering,
+                Item.ordering == 0,
+                Item.ordering,
+            ]
         elif args["orderby"] == 2:
             orderby = [Item.name]
 
@@ -225,6 +245,11 @@ def getRecentItems(args, id):
 
 def getSuggestionsBasedOnLastAddedItems(id, item_count):
     suggestions = []
+    shoppinglist = Shoppinglist.find_by_id(id)
+    if not shoppinglist:
+        return suggestions
+    household_id = shoppinglist.household_id
+    epoch = current_scope(household_id, id)
 
     # subquery for item ids which are on the shoppinglist
     subquery = (
@@ -249,14 +274,21 @@ def getSuggestionsBasedOnLastAddedItems(id, item_count):
     for recent in recently_added:
         assocs = (
             Association.query.filter(
-                Association.antecedent_id == recent.id,
+                # The association references the purchased item, not the
+                # history row id.
+                Association.antecedent_id == recent.item_id,
                 Association.consequent_id.notin_(subquery),
+                Association.household_id == household_id,
+                Association.status == STATUS_ACTIVE,
+                Association.suggestion_scope_epoch == epoch,
             )
             .order_by(Association.lift.desc())
             .limit(item_count)
             .all()
         )
         for rule in assocs:
+            if rule.consequent is None:
+                continue
             suggestions.append(rule.consequent)
             item_count -= 1
 
@@ -265,6 +297,9 @@ def getSuggestionsBasedOnLastAddedItems(id, item_count):
 
 def getSuggestionsBasedOnFrequency(id, item_count):
     suggestions = []
+    shoppinglist = Shoppinglist.find_by_id(id)
+    if not shoppinglist:
+        return suggestions
 
     # subquery for item ids which are on the shoppinglist
     subquery = (
@@ -276,7 +311,11 @@ def getSuggestionsBasedOnFrequency(id, item_count):
     # suggestion based on overall frequency
     if item_count > 0:
         suggestions = (
-            Item.query.filter(Item.id.notin_(subquery))
+            Item.query.filter(
+                Item.id.notin_(subquery),
+                # Sensitive purchase history must never cross households.
+                Item.household_id == shoppinglist.household_id,
+            )
             .order_by(Item.support.desc(), Item.name)
             .limit(item_count)
             .all()
@@ -299,8 +338,32 @@ def getSuggestedItems(id):
     suggestions += getSuggestionsBasedOnFrequency(
         id, item_suggestion_count - len(suggestions)
     )
+    suggestions = dedupe_suggestions(suggestions)[:item_suggestion_count]
 
-    return jsonify([item.obj_to_dict() for item in suggestions])
+    epoch = current_scope(shoppinglist.household_id, id)
+    response = make_response(jsonify([item.obj_to_dict() for item in suggestions]))
+    response.headers[SCOPE_HEADER] = epoch
+    response.headers[SCOPE_STATUS_HEADER] = STATUS_ACTIVE
+    return response
+
+
+@shoppinglist.route("/<int:id>/suggestion-scope", methods=["GET"])
+@jwt_required()
+def getSuggestionScope(id):
+    shoppinglist = Shoppinglist.find_by_id(id)
+    if not shoppinglist:
+        raise NotFoundRequest()
+    shoppinglist.checkAuthorized()
+
+    epoch = current_scope(shoppinglist.household_id, id)
+    return jsonify(
+        {
+            "scope": epoch,
+            "household_id": shoppinglist.household_id,
+            "shoppinglist_id": id,
+            "status": STATUS_ACTIVE,
+        }
+    )
 
 
 @shoppinglist.route("/<int:id>/add-item-by-name", methods=["POST"])

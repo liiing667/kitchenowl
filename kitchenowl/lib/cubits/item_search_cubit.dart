@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kitchenowl/helpers/item_name.dart';
+import 'package:kitchenowl/helpers/suggestion_scope.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/item.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
@@ -8,6 +9,7 @@ import 'package:collection/collection.dart';
 
 class ItemSearchCubit extends Cubit<ItemSearchState> {
   final Household household;
+  final AsyncGenerationGuard _generationGuard = AsyncGenerationGuard();
 
   ItemSearchCubit(this.household, List<Item> selectedItems)
       : super(ItemSearchState(selectedItems, '', const []));
@@ -22,12 +24,20 @@ class ItemSearchCubit extends Cubit<ItemSearchState> {
 
   Future<void> search(String query) async {
     if (query.isNotEmpty) {
+      final generation = _generationGuard.begin();
       final (queryName, queryDescription) = parseQuery(query);
 
       List<Item> items = [];
-      for (Item item
-          in (await ApiService.getInstance().searchItem(household, queryName) ??
-              [])) {
+      final result = await ApiService.getInstance()
+          .searchItemWithScope(household, queryName);
+      // Sensitive history must never be echoed across households.
+      if (result != null &&
+          (result.scope?.isCrossHousehold(household.id) ?? false)) {
+        return;
+      }
+      for (Item item in (result?.items ?? [])) {
+        // A newer request (or a household switch) supersedes this response.
+        if (_generationGuard.isStale(generation) || isClosed) return;
         String? description = state.selectedItems
                 .whereType<ItemWithDescription>()
                 .firstWhereOrNull((e) => e.name == item.name)
@@ -45,6 +55,9 @@ class ItemSearchCubit extends Cubit<ItemSearchState> {
           description: queryDescription ?? '',
         ));
       }
+      // Discard out-of-order responses of older requests and any completion
+      // after the cubit was closed (e.g. after switching households).
+      if (_generationGuard.isStale(generation) || isClosed) return;
       emit(ItemSearchState(state.selectedItems, query, items));
     } else {
       emit(ItemSearchState(state.selectedItems, query, state.searchResults));

@@ -5,6 +5,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kitchenowl/enums/shoppinglist_sorting.dart';
 import 'package:kitchenowl/helpers/item_name.dart';
+import 'package:kitchenowl/helpers/suggestion_scope.dart';
 import 'package:kitchenowl/models/category.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/item.dart';
@@ -20,6 +21,9 @@ class ShoppinglistCubit extends Cubit<ShoppinglistCubitState> {
   final Household household;
   Future<void>? _refreshThread;
   String? _refreshCurrentQuery;
+  /// Monotonic guard so a stale refresh (e.g. after switching households) can
+  /// never overwrite the state produced by a newer refresh.
+  final AsyncGenerationGuard _scopeGeneration = AsyncGenerationGuard();
   Timer? _periodicRefreshTimer;
   Connection? _lastConnectionState;
 
@@ -423,6 +427,7 @@ class ShoppinglistCubit extends Cubit<ShoppinglistCubitState> {
   }
 
   Future<void> _refresh([String? query]) async {
+    final generation = _scopeGeneration.begin();
     // Get required information
     late ShoppinglistCubitState resState;
     if (state.selectedShoppinglistId == null ||
@@ -439,6 +444,7 @@ class ShoppinglistCubit extends Cubit<ShoppinglistCubitState> {
     }
 
     final shoppingLists = await fetchShoppingLists();
+    if (_scopeGeneration.isStale(generation) || isClosed) return;
 
     int? selectedShoppinglistId = state.selectedShoppinglistId;
     if (selectedShoppinglistId != null &&
@@ -514,7 +520,9 @@ class ShoppinglistCubit extends Cubit<ShoppinglistCubitState> {
             .toList(),
       );
     }
-    if (query == _refreshCurrentQuery) {
+    if (query == _refreshCurrentQuery &&
+        _scopeGeneration.isCurrent(generation) &&
+        !isClosed) {
       emit(resState);
       _refreshThread = null;
       _handleRequestedShoppingList();

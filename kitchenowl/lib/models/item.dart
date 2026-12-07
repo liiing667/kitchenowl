@@ -10,6 +10,7 @@ class Item extends Model {
   final String name;
   final String? icon;
   final int ordering;
+  final int? manualOrdering;
   final Category? category;
   final bool? isDefault;
   final String? defaultKey;
@@ -19,6 +20,7 @@ class Item extends Model {
     required this.name,
     this.icon,
     this.ordering = 0,
+    this.manualOrdering,
     this.category,
     this.isDefault,
     this.defaultKey,
@@ -33,6 +35,7 @@ class Item extends Model {
         icon: item.icon,
         category: item.category,
         ordering: item.ordering,
+        manualOrdering: item.manualOrdering,
         isDefault: item.isDefault,
         defaultKey: item.defaultKey,
       );
@@ -41,6 +44,7 @@ class Item extends Model {
         id: map['id'],
         name: map['name'],
         ordering: map['ordering'],
+        manualOrdering: map['manual_ordering'],
         isDefault: map['default'],
         defaultKey: map['default_key'],
         icon: map['icon'],
@@ -59,11 +63,12 @@ class Item extends Model {
         category: (category ?? Nullable(this.category)).value,
         icon: (icon ?? Nullable(this.icon)).value,
         ordering: ordering,
+        manualOrdering: manualOrdering,
       );
 
   @override
   List<Object?> get props =>
-      [id, name, icon, ordering, isDefault, defaultKey, category];
+      [id, name, icon, ordering, manualOrdering, isDefault, defaultKey, category];
 
   @override
   Map<String, dynamic> toJson() => {
@@ -75,6 +80,7 @@ class Item extends Model {
     ..addAll({
       "id": id,
       "ordering": ordering,
+      "manual_ordering": manualOrdering,
       "icon": icon,
       "category": category?.toJsonWithId(),
       "default": isDefault,
@@ -89,6 +95,7 @@ class ItemWithDescription extends Item {
     super.id,
     required super.name,
     super.ordering = 0,
+    super.manualOrdering,
     super.icon,
     super.isDefault,
     super.defaultKey,
@@ -102,6 +109,7 @@ class ItemWithDescription extends Item {
         name: map['name'],
         description: map['description'] ?? "",
         icon: map['icon'],
+        manualOrdering: map['manual_ordering'],
         isDefault: map['default'],
         defaultKey: map['default_key'],
         category:
@@ -118,6 +126,7 @@ class ItemWithDescription extends Item {
         icon: item.icon,
         category: item.category,
         ordering: item.ordering,
+        manualOrdering: item.manualOrdering,
         isDefault: item.isDefault,
         defaultKey: item.defaultKey,
         description: description ??
@@ -163,6 +172,7 @@ class ShoppinglistItem extends ItemWithDescription {
     super.category,
     super.icon,
     super.ordering = 0,
+    super.manualOrdering,
     super.defaultKey,
     super.isDefault,
     this.createdById,
@@ -175,6 +185,7 @@ class ShoppinglistItem extends ItemWithDescription {
       name: map['name'],
       description: map['description'],
       ordering: map['ordering'],
+      manualOrdering: map['manual_ordering'],
       isDefault: map['default'],
       defaultKey: map['default_key'],
       icon: map['icon'],
@@ -205,6 +216,7 @@ class ShoppinglistItem extends ItemWithDescription {
             (item is ItemWithDescription ? item.description : ""),
         category: item.category,
         ordering: item.ordering,
+        manualOrdering: item.manualOrdering,
         isDefault: item.isDefault,
         defaultKey: item.defaultKey,
         createdAt: createdAt ?? DateTime.now(),
@@ -248,6 +260,7 @@ class RecipeItem extends ItemWithDescription {
     required super.name,
     super.description = '',
     super.ordering = 0,
+    super.manualOrdering,
     super.defaultKey,
     super.isDefault,
     super.category,
@@ -260,6 +273,7 @@ class RecipeItem extends ItemWithDescription {
         name: map['name'] ?? '',
         description: map['description'],
         icon: map['icon'],
+        manualOrdering: map['manual_ordering'],
         isDefault: map['default'],
         defaultKey: map['default_key'],
         optional: map['optional'],
@@ -278,6 +292,7 @@ class RecipeItem extends ItemWithDescription {
         icon: item.icon,
         category: item.category,
         ordering: item.ordering,
+        manualOrdering: item.manualOrdering,
         isDefault: item.isDefault,
         defaultKey: item.defaultKey,
         description:
